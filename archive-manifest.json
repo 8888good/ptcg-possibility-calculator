@@ -1,0 +1,147 @@
+[
+  {
+    "version": "0.5",
+    "tag": "v0.5",
+    "assets": [
+      {
+        "name": "PTCG-Windows-0.5.zip",
+        "bytes": 61739431,
+        "sha256": "88d29876c6a3bd434b4fd156002c3322c8766fc15ca71b3165bc612686830948"
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "bytes": 88,
+        "sha256": "85e5b8019f0039d055d5d712f3e5fa10a21f018eee6631750e4aaee9b3ba5b84"
+      }
+    ],
+    "source_available": false
+  },
+  {
+    "version": "1.0",
+    "tag": "v1.0",
+    "assets": [
+      {
+        "name": "PTCG-Windows-1.0.zip",
+        "bytes": 61790949,
+        "sha256": "546fd0e4b53a5297bb79e7961d5a88281c2ab6eddc09adc3c640ddd751cb86e0"
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "bytes": 88,
+        "sha256": "3e8ff1cb7ca60ecce8c1c8a62cea312a6df4ed4347b9784804de80d2e266d4cf"
+      }
+    ],
+    "original_version": "0.10",
+    "source_available": false
+  },
+  {
+    "version": "1.5",
+    "tag": "v1.5",
+    "assets": [
+      {
+        "name": "PTCG-Windows-1.5.zip",
+        "bytes": 61856818,
+        "sha256": "29fe75519fc8c0b9e668f650c312d27e2262998864430fa97f885e1aea560197"
+      },
+      {
+        "name": "PTCG-Source-1.5.zip",
+        "bytes": 202039,
+        "sha256": "11b8ae61a170bde53b5625b4ac0c643edd44f175e2d21e38901f2c0c0342c31b"
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "bytes": 175,
+        "sha256": "ccb46447d83ffdf42c20d825ab5024f04794595c8bb3575b33004fac252d9168"
+      }
+    ],
+    "source_available": true
+  },
+  {
+    "version": "2.0",
+    "tag": "v2.0",
+    "assets": [
+      {
+        "name": "PTCG-Windows-2.0.zip",
+        "bytes": 61890887,
+        "sha256": "3e0407665e3fe057194049cd5e56adffa4d04c73efbc3fcaf5abeff4e4f8065e"
+      },
+      {
+        "name": "PTCG-Source-2.0.zip",
+        "bytes": 224463,
+        "sha256": "28a35531fc4749d678e55d767d17ca2a975f7352fef4644b5305ba99113c21a4"
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "bytes": 175,
+        "sha256": "4806418d8ed0b5bbb77a7887577c1ae34fdcac63951606131240052b644fc5e8"
+      }
+    ],
+    "source_available": true
+  },
+  {
+    "version": "2.5",
+    "tag": "v2.5",
+    "assets": [
+      {
+        "name": "PTCG-Windows-2.5.zip",
+        "bytes": 61916468,
+        "sha256": "87d0f6305db5ce6af6b3ee6ab29a7361271649b9cb2e313cbf406c8c2a20d0e7"
+      },
+      {
+        "name": "PTCG-Source-2.5.zip",
+        "bytes": 242401,
+        "sha256": "2c21692fcf944bab294022a73c6d7f4ffcd9a66fe6d4ef1eb0db887355a44b05"
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "bytes": 175,
+        "sha256": "36146ff9445c94f2c0d57b91dbc0b7fffa05ac6b0c7259cc31a21ec2e8e15e3f"
+      }
+    ],
+    "source_available": true
+  },
+  {
+    "version": "3.0",
+    "tag": "v3.0",
+    "assets": [
+      {
+        "name": "PTCG-Windows-3.0.zip",
+        "bytes": 49076359,
+        "sha256": "67f64b1e4e929c1cf6a4b73c93fa01d1367aa9b87e341c8876d1604b40e30db9"
+      },
+      {
+        "name": "PTCG-Source-3.0.zip",
+        "bytes": 334588,
+        "sha256": "5a400f2f3680084b7821737950a60a0fddb7e4cd44fbd74ec40c660478d2f2cb"
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "bytes": 175,
+        "sha256": "72620680831200402bf7718228dcdc9d7ae518c8cb6c7549d28e5aa11178079b"
+      }
+    ],
+    "source_available": true
+  },
+  {
+    "version": "3.5",
+    "tag": "v3.5",
+    "assets": [
+      {
+        "name": "PTCG-Windows-3.5.zip",
+        "bytes": 49263759,
+        "sha256": "ef5a2d0b18cec63c1de8e06145ac2b6911ca213a15238c99bc0fb4dce388c0c7"
+      },
+      {
+        "name": "PTCG-Source-3.5.zip",
+        "bytes": 432266,
+        "sha256": "d8e905ef21594afc90e622190abf737038822d5506678c6cc3039b7db785813c"
+      },
+      {
+        "name": "SHA256SUMS.txt",
+        "bytes": 175,
+        "sha256": "5216d9ec30f5cfd5c6747e1a43b7abc24324bb94041cc315a6c8846a10c3f2b7"
+      }
+    ],
+    "source_available": true
+  }
+]
