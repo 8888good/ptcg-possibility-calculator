@@ -81,14 +81,17 @@ def finalize(route,state,target,t,probability,resources,final_hand_size,final_de
 
 
 def explicit_routes(state,target,context=None,cancel=None):
+    from .deck_knowledge import analysis_state
+    state=analysis_state(state)
     if not all(category(state.deck.cards[cid])=='支援者' for cid in target.ids): return []
     state.validate()
     t = state.training or context or {}
-    if t.get('search_observed') and state.unknown_prizes:
-        raise ValueError('已查看牌庫後的後驗模型尚未支援，不能用均勻未知重新計算。')
     first = route_base('ultra_meow_supporter','高級球 → 喵喵ex → 目標支援者')
     second = route_base('gong_moon_draw','戰鬥鑼 → 月石入場 → 月光循環抽牌')
     routes = [first,second]
+    if state.known_deck_counts:
+        for route in routes:route['reason']='已設定牌庫／卡獎條件，這兩條舊版限定精確公式暫不適用；請看套用條件後的模擬結果。'
+        return routes
     held = sum(state.zones['hand'].get(cid,0) for cid in target.ids)
     need = max(0,target.count-held)
     pool = state.pool()

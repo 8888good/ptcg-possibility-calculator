@@ -35,6 +35,9 @@ def move(state,cid,source,destination,count=1,used=False):
         origin.remove(token);target.append(token);selected.append(token)
         if destination!='prizes' and token not in progress.setdefault('not_prize',[]):progress['not_prize'].append(token)
     if used:mark(state,selected)
+    if cid in state.known_deck_counts:
+        if source=='deck':state.known_deck_counts[cid]-=count
+        if destination=='deck':state.known_deck_counts[cid]+=count
     return selected
 
 
@@ -82,15 +85,24 @@ def shuffle(state,rng):
 
 def resample(state,new,rng):
     old=state.training.get(KEY) if state.training else None
-    if not old:
+    if not old and not state.known_deck_counts:
         ensure(new);return
-    progress=deepcopy(old)
+    progress=deepcopy(old or ensure(new))
     known={token for tokens in progress['locations'].values() for token in tokens}
     unknown=sorted(set(progress['cards'])-known)
     # A copy publicly played earlier this turn cannot be in an unrevealed prize.
     eligible=[token for token in unknown if token not in set(progress.get('not_prize',progress['used']))]
-    rng.shuffle(eligible)
-    prizes=eligible[:state.unknown_prizes]
+    prizes=[]
+    for cid,q in state.known_deck_counts.items():
+        required=state.pool()[cid]-q
+        candidates=[token for token in eligible if progress['cards'][token]==cid]
+        if required>len(candidates):raise ValueError('已知牌庫／卡獎張數與本回合已公開卡牌紀錄矛盾。')
+        rng.shuffle(candidates);prizes.extend(candidates[:required])
+    rest=[token for token in eligible if progress['cards'][token] not in state.known_deck_counts]
+    rng.shuffle(rest)
+    remaining=state.unknown_prizes-len(prizes)
+    if remaining<0 or remaining>len(rest):raise ValueError('牌庫／卡獎張數設定無法滿足剩餘獎賞配置。')
+    prizes.extend(rest[:remaining])
     deck=[token for token in unknown if token not in set(prizes)]
     rng.shuffle(deck)
     progress.update(deck=deck,prizes=prizes)

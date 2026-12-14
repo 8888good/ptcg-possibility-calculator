@@ -72,6 +72,8 @@ def execute_meow(state, source, preferences, trace):
 
 def analyze_holding(state, targets, mode='AND', cancel=None, samples=1000,
                     seed=20261127, context=None, effects=True):
+    from .deck_knowledge import analysis_state
+    state=analysis_state(state)
     state.validate()
     validate_targets(state,targets,mode)
     integer(samples)
@@ -81,8 +83,6 @@ def analyze_holding(state, targets, mode='AND', cancel=None, samples=1000,
     t = state.training or context or {}
     if t.get('pending_search'):
         raise ValueError('請先完成待處理的檢索。')
-    if t.get('search_observed') and state.unknown_prizes:
-        raise ValueError('已查看牌庫後的未知獎賞後驗分布尚未支援；請先公開剩餘獎賞再分析。')
     if effects and (t.get('turn',1)<1 or t.get('game_over')):
         raise ValueError('請先開始自己的回合；已結束的練習局請重新測起手。')
     if effects and not top_pokemon(state,'active'):

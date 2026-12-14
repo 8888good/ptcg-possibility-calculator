@@ -144,6 +144,7 @@ def flow_text(report):
     if endings:
         lines.append('\n接下來依結果分支：' if prefix else '依目前可用資源選擇起點：')
     for i,(gate,rest,end) in enumerate(endings,1):
+        lines.append('')
         lines.append(f'{"後續" if prefix else "路線"} {i}｜{gate}：')
         for index,step in enumerate(rest,1):
             lines.append('  '+('先' if index==1 else '接著')+step['text'])

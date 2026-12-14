@@ -153,12 +153,12 @@ def test_gui_automatically_shows_the_two_exact_screenshot_routes(tmp_path):
         app.processEvents()
         time.sleep(.01)
     assert w.thread is None and w.report
-    assert w.report['app_version']=='1.5'
-    assert w.result_tabs.currentIndex()==6
+    assert w.report['app_version']=='2.0'
+    assert w.result_tabs.currentIndex()==5
     assert '特性優先' in w.order_view.toPlainText() and '支援者優先' in w.order_view.toPlainText()
     assert '戰鬥鑼' in w.paths_view.toPlainText()
     assert '手牌：' not in w.paths_view.toPlainText()
-    assert w.result_tabs.tabText(5)=='規則說明'
+    assert w.result_tabs.tabText(w.result_tabs.count()-1)=='規則說明'
     assert '所有試驗都納入機率' in w.analysis_rules_view.toPlainText()
     text = w.sequence_view.toPlainText()
     assert '88.4562%' in text and '21.9295%' in text

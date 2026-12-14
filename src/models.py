@@ -108,6 +108,7 @@ class GameState:
     battlefield: dict[str, dict[str, int]] = field(default_factory=lambda: {s: {} for s in BOARD_SLOTS})
     training: dict | None = None
     opening_history: list[dict] = field(default_factory=list)
+    known_deck_counts: dict[str,int] = field(default_factory=dict)
 
     def pool(self):
         self.validate(False)
@@ -149,6 +150,16 @@ class GameState:
         remaining = sum(self.deck.counts.values()) - sum(sum(x.values()) for x in self.zones.values())
         if remaining < self.unknown_prizes:
             raise ValueError("未知獎賞張數超過尚未分配的卡牌。")
+        if not isinstance(self.known_deck_counts,dict):raise ValueError('已知牌庫張數格式不正確。')
+        forced_prizes=forced_deck=0
+        for cid,q in self.known_deck_counts.items():
+            integer(q,'已知牌庫張數')
+            if cid not in self.deck.cards:raise ValueError('已知牌庫張數包含牌組外卡牌。')
+            pool_q=self.deck.counts[cid]-sum(zone.get(cid,0) for zone in self.zones.values())
+            if q>pool_q:raise ValueError(f'{self.deck.cards[cid].name}：已知牌庫張數超過尚未分配的卡牌。')
+            forced_prizes+=pool_q-q;forced_deck+=q
+        if forced_prizes>self.unknown_prizes:raise ValueError('設定的卡獎合計超過未知獎賞張數。')
+        if forced_deck>remaining-self.unknown_prizes:raise ValueError('設定的牌庫張數合計超過牌庫大小。')
         if not isinstance(self.opening_history, list):
             raise ValueError('測起手紀錄格式不正確。')
         for entry in self.opening_history:
@@ -202,7 +213,7 @@ class GameState:
         return {"schema_version": 1, "deck": {"name": self.deck.name, "cards": [dict(asdict(c), quantity=self.deck.counts[cid]) for cid, c in self.deck.cards.items()]},
                 "zones": self.zones, "unknown_prizes": self.unknown_prizes, "note": self.note,
                 "battlefield": self.battlefield, "training": self.training,
-                "opening_history": self.opening_history}
+                "opening_history": self.opening_history,"known_deck_counts":self.known_deck_counts}
 
     @classmethod
     def from_dict(cls, data):
@@ -222,6 +233,10 @@ class GameState:
             state.battlefield = data['battlefield']
         state.training = data.get('training')
         state.opening_history = data.get('opening_history', [])
+        state.known_deck_counts=data.get('known_deck_counts',{})
+        state.validate(False)
+        from .deck_knowledge import analysis_state
+        state=analysis_state(state)
         state.validate(False)
         return state
 
@@ -240,7 +255,7 @@ class GameState:
 
     def area_counts(self, area):
         if area == 'deck':
-            return self.pool()
+            pool=self.pool();pool.update(self.known_deck_counts);return pool
         if area == 'unassigned':
             return self.unassigned_board()
         if area in BOARD_SLOTS:
@@ -259,6 +274,9 @@ class GameState:
         if quantity > available or (source == 'deck' and quantity > self.deck_size()):
             raise ValueError('來源區域卡牌張數不足。')
         new = self.clone()
+        if cid in new.known_deck_counts:
+            if source=='deck':new.known_deck_counts[cid]-=quantity
+            if destination=='deck':new.known_deck_counts[cid]+=quantity
         if new.training and source!='deck' and destination!='deck':
             from .goal_progress import move
             def zone(area):return 'board' if area in BOARD_SLOTS or area=='unassigned' else area

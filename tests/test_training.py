@@ -232,7 +232,7 @@ def test_lillie_draws_available_cards_without_instant_deckout(practice):
 
 def test_analysis_rejects_unmodeled_search_information(practice):
     s = apply_effect(arranged(practice), 'ultra_ball', {'e':2}, 'b')
-    with pytest.raises(ValueError, match='後驗模型'):
-        exact_draw(s, [Target(frozenset({'b'}))], 1)
+    assert exact_draw(s, [Target(frozenset({'b'}))], 1)==1
+    assert s.unknown_prizes==6 and not s.zones['prize']
     revealed = reveal_prizes(s)
     assert exact_draw(revealed, [Target(frozenset({'b'}))], 1) == 1

@@ -258,7 +258,8 @@ def apply_effect(state, cid, discard=None, target=None, defer_search=False):
             log(new, '已使用高級球並支付兩張棄牌，接著查看牌庫選擇寶可夢。')
         else:
             shuffle_deck(new)
-            new.training['search_observed'] = True
+            from .deck_knowledge import observe_deck
+            observe_deck(new)
             log(new, '使用高級球：棄兩張手牌，' + ('取得 '+new.deck.cards[target].name if target else '未取得寶可夢') + '，重洗牌庫。')
     else:
         if target not in eligible_targets(state, key):
@@ -289,7 +290,8 @@ def finish_ultra_search(state, target=None):
         new.training['deck_order'].remove(target)
         new.zones['hand'][target] = new.zones['hand'].get(target, 0)+1
     new.training.pop('pending_search')
-    new.training['search_observed'] = True
+    from .deck_knowledge import observe_deck
+    observe_deck(new)
     shuffle_deck(new)
     log(new, '完成'+name+'：' + ('取得 '+new.deck.cards[target].name if target else '未取得卡牌') + '，重洗牌庫。')
     new.validate()

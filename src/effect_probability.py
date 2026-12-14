@@ -37,6 +37,8 @@ def reached(state, targets, mode):
 
 def sample_world(state, rng, context=None):
     """Never copy a saved trial's deck order, prize identities or random seed."""
+    from .deck_knowledge import analysis_state
+    state=analysis_state(state)
     new = state.clone()
     unknown = [cid for cid, count in state.pool().items() for _ in range(count)]
     rng.shuffle(unknown)
@@ -45,6 +47,8 @@ def sample_world(state, rng, context=None):
     old = dict(context or {})
     old.update(state.training or {})
     public = {key: old[key] for key in public_keys if key in old}
+    if old.get('full_deck_observed'):
+        public.update(search_observed=True,full_deck_observed=True,deck_knowledge_source=old.get('deck_knowledge_source','deck_search'))
     new.training = dict(public, seed=rng.getrandbits(64), mulligans=0, rng_step=0,
                         turn=old.get('turn', 1), first_player=old.get('first_player', False),
                         supporter_used=old.get('supporter_used', False),
@@ -153,6 +157,7 @@ class Policy:
         free = next((f'bench{i}' for i in range(1, 6) if not top_pokemon(state, f'bench{i}')), None)
         # Public remaining pool includes hidden prizes; it is NOT the true deck.
         pool = state.pool()
+        pool.update(state.known_deck_counts)
         for cid in sorted(hand):
             if not hand[cid]:
                 continue
@@ -260,6 +265,8 @@ class Policy:
 
 def analyze_effects(state, targets, current_draws=0, next_extra_draws=0, mode='AND',
                     cancel=None, samples=1000, seed=20261127, context=None):
+    from .deck_knowledge import analysis_state
+    state=analysis_state(state)
     state.validate()
     validate_targets(state, targets, mode)
     for value in (current_draws, next_extra_draws, samples, seed):
@@ -271,8 +278,6 @@ def analyze_effects(state, targets, current_draws=0, next_extra_draws=0, mode='A
     t = state.training or context or {}
     if t.get('pending_search'):
         raise ValueError('請先完成待處理的檢索。')
-    if t.get('search_observed') and state.unknown_prizes:
-        raise ValueError('此牌局已查看牌庫，尚未支援該資訊的後驗分布；請先公開剩餘獎賞再分析，不能重新假設均勻未知。')
     if t.get('game_over') or t.get('turn', 1) < 1:
         raise ValueError('請先配置戰鬥場並開始自己的回合；已結束的牌局需重新測起手。')
     if not top_pokemon(state, 'active'):

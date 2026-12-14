@@ -112,7 +112,7 @@ def test_instructions_precede_rate_and_details_do_not_present_success_groups_as_
     html = summary(s,goals,r)
     assert html.index('<ol>') < html.index('<b>100%</b>')
     assert '下回合開始、尚未抽牌' in html
-    assert '不混在一起' in html and '最晚下回合結束' not in html
+    assert '不混在一起' not in html and '最晚下回合結束' not in html
     assert '殺手鐧捕捉' in instructions(r)
     assert '全部試驗' not in instructions(r)
     assert '不加入下回合的正常抽牌' not in details(r) or r['next_turn_draws']==0

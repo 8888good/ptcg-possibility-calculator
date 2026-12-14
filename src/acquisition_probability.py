@@ -119,6 +119,8 @@ def assess_supporter(state,target):
 
 
 def analyze_acquisition(state,targets,mode='AND',cancel=None,samples=1000,seed=20261127,context=None,effects=True):
+    from .deck_knowledge import analysis_state
+    state=analysis_state(state)
     # Keep the prior two combined procedures for explicit mixed-action plans;
     # their rates are NOT used as the draw/search breakdown below.
     overall = analyze_holding(state,targets,mode,cancel,samples,seed,context,effects)
@@ -126,6 +128,9 @@ def analyze_acquisition(state,targets,mode='AND',cancel=None,samples=1000,seed=2
               'next_turn_draws':0,'next_turn_actions':False,'effects':effects,'samples':samples if effects else 0,
               'seed':seed,'targets':[],'overall':overall,'warnings':[],
               'note':'每個條件獨立試算抽牌與檢索做法，不能相加或相乘。搭配使用的整體AND／OR結果另列；仍只檢查本回合操作後的手牌。回收不混作檢索。'}
+    result['known_deck_counts']=[dict(card_id=cid,name=state.deck.cards[cid].name,deck_count=q,
+        prize_count=state.pool()[cid]-q+state.zones['prize'].get(cid,0)) for cid,q in sorted(state.known_deck_counts.items())]
+    result['deck_knowledge_source']=(state.training or {}).get('deck_knowledge_source','manual_constraints' if state.known_deck_counts else 'unknown')
     allowed,slot_reason = supporter_slot(state,context)
     result['initial_supporter_slot'] = {'allowed':allowed,'reason':slot_reason}
     if not effects:
@@ -140,6 +145,13 @@ def analyze_acquisition(state,targets,mode='AND',cancel=None,samples=1000,seed=2
                   'required':target.count,'held':held,'types':types,'supporter_target':is_supporter,
                   'has_supporters':has_supporter,'already_satisfied':target_counts(state,[target])[0]>=target.count,'methods':[]}
         report['explicit_routes'] = explicit_routes(state,target,context,cancel) if is_supporter else []
+        from .lillie_moon_branches import applicable,analyze_branches
+        if applicable(state,target):
+            report['four_branches']=analyze_branches(state,target,samples,seed,context,cancel)
+            specialized=report['four_branches']['strategy_result']
+            if len(targets)==1 and specialized and effects:
+                overall['plans'][0].update(specialized)
+                overall['plans'][0]['title']='莉莉艾／月光循環：兩種順序與四分支'
         configs = [('draw',False),('search',False)] + ([('search',True)] if is_supporter else [])
         for route,meow in configs:
             policy,method = new_method(state,target,route,meow,context)

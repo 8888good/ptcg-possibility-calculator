@@ -50,7 +50,7 @@ def finish(orders,deltas):
         for name,key in [('held_probability','held_successes'),('used_probability','used_successes'),
                          ('supporter_slot_probability','slot_successes'),('usable_probability','usable_successes')]:
             report[name]=report[key]/n if n else None
-    valid=[report for report in orders if report['denominator']]
+    valid=[report for report in orders if report['denominator'] and report.get('available',True)]
     if not valid:return {},{}
     best=max(valid,key=lambda report:report['probability'])
     n=len(deltas);difference=sum(deltas)/n if n else 0.

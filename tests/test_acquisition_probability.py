@@ -129,9 +129,11 @@ def test_supporter_output_distinguishes_holding_from_allowance_and_full_card_con
     r = estimate(s,boss)
     text = summary(s,goals,r)
     assert '上手且本回合仍有支援者次數' in text
-    assert '外部使用條件依設定一律視為成立' in text
+    from src.acquisition_presentation import rules
+    assert '外部使用條件依設定一律視為成立' not in text
+    assert '外部使用條件' in rules(r)
     assert '本回合已使用支援者' in text
-    assert '不使用喵喵ex' in text and '使用喵喵ex' in text
+    assert '不使用喵喵ex' in text and '靠檢索（使用喵喵ex）' not in text
 
 
 def test_hidden_saved_world_does_not_influence_typed_methods_or_mutate_the_input():

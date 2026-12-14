@@ -82,6 +82,9 @@ class CountDialog(QDialog):
     def value(self):
         candidate = self.state.clone()
         candidate.zones[self.area] = {cid: spin.value() for cid, spin in self.spins.items() if spin.value()}
+        if self.area=='hand':
+            for cid in candidate.known_deck_counts:
+                candidate.known_deck_counts[cid]-=candidate.zones['hand'].get(cid,0)-self.state.zones['hand'].get(cid,0)
         if self.unknown:
             candidate.unknown_prizes = self.unknown.value()
         candidate.clear_stale_training()

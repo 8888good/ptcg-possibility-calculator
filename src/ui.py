@@ -17,6 +17,7 @@ from .acquisition_presentation import summary as holding_summary, instructions a
 from .holding_presentation import summary as combined_summary
 from .sequence_presentation import summary as sequence_summary, text as sequence_text
 from .order_presentation import summary as order_summary
+from .deck_counts_ui import DeckCountsDialog
 from .version import APP_VERSION
 from .storage import Repository
 from .website import import_website
@@ -210,6 +211,8 @@ class MainWindow(QMainWindow):
         QMessageBox.warning(self, '請檢查資料', str(exc))
 
     def commit(self, candidate):
+        from .deck_knowledge import analysis_state
+        candidate=analysis_state(candidate)
         candidate.clear_stale_training()
         candidate.validate(False)
         self.undo_stack.append(self.state.clone())
@@ -771,7 +774,7 @@ class MainWindow(QMainWindow):
         self.context_first.currentIndexChanged.connect(lambda _: self.invalidate())
         self.samples.valueChanged.connect(lambda _: self.invalidate())
         self.analysis_model.currentIndexChanged.connect(self.analysis_model_changed)
-        description = QLabel('成功＝持有或本回合已使用。比較特性／支援者兩種優先順序；外部使用條件視為成立，不加入下回合抽牌。')
+        description = QLabel('設定完成後開始計算；計算規則請查看最後一個「規則說明」頁籤。')
         description.setWordWrap(True)
         description.setObjectName('sub')
         self.analysis_description = description
@@ -798,10 +801,10 @@ class MainWindow(QMainWindow):
         self.result_tabs.addTab(self.sequence_view, '具體路線')
         self.analysis_rules_view = QTextEdit()
         self.analysis_rules_view.setReadOnly(True)
-        self.result_tabs.addTab(self.analysis_rules_view, '規則說明')
         self.order_view = QTextEdit()
         self.order_view.setReadOnly(True)
         self.result_tabs.addTab(self.order_view,'順序比較')
+        self.result_tabs.addTab(self.analysis_rules_view, '規則說明')
         right.addWidget(self.result_tabs, 1)
         right.addWidget(button('匯出分析報告 JSON', self.export_report))
 
@@ -810,7 +813,7 @@ class MainWindow(QMainWindow):
         self.samples.setEnabled(effects)
         self.effect_context.setVisible(effects and self.state.training is None)
         self.context_hint.setVisible(effects)
-        self.analysis_description.setText('成功＝持有或本回合已使用。比較特性／支援者兩種優先順序；外部使用條件視為成立，不加入下回合抽牌。' if effects else '不執行新操作，檢查目前持有或本回合已使用紀錄；不加入下回合抽牌。')
+        self.analysis_description.setText('設定完成後開始計算；計算規則請查看最後一個「規則說明」頁籤。')
         self.invalidate()
 
     def add_target(self):
@@ -831,6 +834,10 @@ class MainWindow(QMainWindow):
         for index, t in enumerate(self.targets):
             names = '／'.join(self.state.deck.cards[cid].name for cid in sorted(t.ids))
             text = f'{names}：合計至少 {t.count} 張'
+            if all(cid in self.state.known_deck_counts for cid in t.ids):
+                deck=sum(self.state.known_deck_counts[cid] for cid in t.ids)
+                prize=sum(self.state.pool()[cid]-self.state.known_deck_counts[cid]+self.state.zones['prize'].get(cid,0) for cid in t.ids)
+                text+=f'｜牌庫 {deck} 張／卡獎 {prize} 張'
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.AccessibleTextRole,text)
             item.setToolTip(text)
@@ -846,6 +853,10 @@ class MainWindow(QMainWindow):
             label.setWordWrap(True)
             label.setToolTip(text)
             row_layout.addWidget(label,1)
+            known=QPushButton('牌庫／卡獎')
+            known.setObjectName(f'deck_counts_target_{index}')
+            known.clicked.connect(lambda _,position=index:self.edit_target_deck_counts(position))
+            row_layout.addWidget(known)
             delete = QPushButton('刪除')
             delete.setObjectName(f'delete_target_{index}')
             delete.clicked.connect(lambda _, position=index: self.remove_target(position))
@@ -853,6 +864,13 @@ class MainWindow(QMainWindow):
             self.target_list.setItemWidget(item,row_widget)
         if self.targets:
             self.target_list.setCurrentRow(min(max(0,selected_row),len(self.targets)-1))
+
+    def edit_target_deck_counts(self,index):
+        if self.busy or not 0<=index<len(self.targets):return
+        dialog=DeckCountsDialog(self,self.state,self.targets[index].ids)
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            self.commit(dialog.candidate)
+            self.refresh_targets(index)
 
     def remove_target(self, row=None):
         if row is None:
@@ -919,7 +937,7 @@ class MainWindow(QMainWindow):
         self.details_view.setPlainText(self.details_view.toPlainText()+'\n\n'+sequence_text(result))
         self.sequence_view.setHtml(sequence_summary(result))
         self.result_tabs.setTabVisible(4,result['effects'])
-        self.result_tabs.setCurrentIndex(6 if result['effects'] else 0)
+        self.result_tabs.setCurrentIndex(self.result_tabs.indexOf(self.order_view) if result['effects'] else 0)
         self.status.setText('已依卡牌種類分開計算；支援者使用次數與上手機率分別顯示。')
         try:
             self.repo.save_analysis(self.report)
@@ -1001,7 +1019,7 @@ class MainWindow(QMainWindow):
 高級球先確認支付兩張代價，再顯示牌庫寶可夢；取消檢索仍保留代價並重洗牌庫。
 獎賞預設隱藏；「查看獎賞」是練習專用，公開後會改成已知獎賞，機率結果也會跟著改變。
 手動改動牌庫或獎賞組成會結束固定牌庫測試；場上移動、受支援的卡牌效果、儲存載入及復原重做會保留同一個隨機世界。
-完整牌局 JSON 含隱藏牌序與獎賞，以便重現測試。分析會重新抽樣未知世界，不讀這些保存的隱藏結果；檢索後的完整資訊後驗分析尚未實作。
+完整牌局 JSON 含隱藏牌序與獎賞，以便重現測試。分析不預知牌序；合法檢索後會記錄已查看的完整牌庫張數，並在之後抽牌或洗回時更新，獎賞可保持蓋牌。尚未查看的牌庫不會自動填入完整張數。
 
 匯入文字格式（逗號或 Tab 分隔，UTF-8）
 card_id,name,quantity,mark,kind,set_id,number,source,ace_spec,basic_energy_type,effect_text
@@ -1020,7 +1038,7 @@ H／I／J 是產品收錄白名單，不保證符合指定日期／地區的正�
 對戰桌面支援位置與各席位卡牌數量；同一席位可記錄寶可夢、進化堆疊、能量與道具。
 尚未建模傷害、進化合法性及各張卡的附加關係；場面移動是手動記錄，不代表行動已通過規則引擎。
 未知獎賞採均勻分配模型。若已透過檢索獲得完整牌庫組成，請把確認的獎賞內容輸入已知獎賞後再分析。
-手牌可拖到場上；訓練家卡或場上特性可拖到紫色使用區。底部狀態列已移除，背景工作狀態與取消按鈕放在分析頁。火箭隊的監視塔會阻止已支援的無屬性特性。其餘卡牌效果、招式傷害、自動策略、對手模擬及檢索後完整後驗模型仍未支援。
+手牌可拖到場上；訓練家卡或場上特性可拖到紫色使用區。底部狀態列已移除，背景工作狀態與取消按鈕放在分析頁。火箭隊的監視塔會阻止已支援的無屬性特性。其餘卡牌效果、招式傷害、全排列最佳策略、對手模擬與已知牌頂／底等部分資訊模型仍未支援。
 目前僅支援台灣官方訓練家牌組頁，不支援日本或其他網站的牌組代碼。
 結果是指定假設下的上手機率，不是獲勝機率。正式賽事使用須依主辦方規定。
 ''')

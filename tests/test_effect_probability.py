@@ -163,8 +163,7 @@ def test_and_or_conditional_and_wilson():
 def test_refuses_unmodeled_information_and_cancels():
     s = world()
     s.training['search_observed'] = True
-    with pytest.raises(ValueError, match='後驗'):
-        result(s)
+    assert result(s)['samples']==30
     s.training.pop('search_observed')
     with pytest.raises(InterruptedError):
         result(s, cancel=lambda:True)

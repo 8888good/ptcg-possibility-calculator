@@ -42,15 +42,16 @@ def validate_targets(state, targets, mode):
 
 
 def exact_draw(state: GameState, targets, draws, mode='AND', cancel=None):
+    from .deck_knowledge import analysis_state
+    state=analysis_state(state)
     state.validate()
     if state.training and state.training.get('pending_search'):
         raise ValueError('請先完成待處理的檢索，再進行機率分析。')
-    if state.training and state.training.get('search_observed') and state.unknown_prizes:
-        raise ValueError('此牌局已查看牌庫；目前尚未支援檢索後的完整後驗模型。練習時可先「查看獎賞」改為已知內容，再分析純抽牌。')
     validate_targets(state, targets, mode)
     integer(draws, "抽牌張數")
     if draws > state.deck_size():
         raise ValueError("計畫抽牌張數超過實際剩餘牌庫；請調整抽牌計畫。")
+    if state.known_deck_counts:return conditional_draw(state,targets,draws,mode,cancel)
     pool = state.pool()
     total = sum(pool.values())
     # The first n cards of a uniformly partitioned and shuffled unknown pool are
@@ -83,6 +84,33 @@ def exact_draw(state: GameState, targets, draws, mode='AND', cancel=None):
         if used == draws and (all(satisfied) if mode == 'AND' else any(satisfied)):
             good += weight
     return Fraction(good, choose(total, draws))
+
+
+def conditional_draw(state,targets,draws,mode,cancel=None):
+    groups=defaultdict(int)
+    for cid,q in state.pool().items():
+        known=cid in state.known_deck_counts
+        quantity=state.known_deck_counts[cid] if known else q
+        groups[(tuple(int(cid in t.ids) for t in targets),known)]+=quantity
+    initial=tuple(min(t.count,sum(state.zones['hand'].get(cid,0) for cid in t.ids)) for t in targets)
+    dp={(0,0,initial):1}
+    known_total=sum(state.known_deck_counts.values())
+    unknown_total=sum(q for (sig,known),q in groups.items() if not known)
+    for (sig,known),quantity in groups.items():
+        if cancel and cancel():raise InterruptedError('分析已取消。')
+        new=defaultdict(int)
+        for (used,uncertain,values),weight in dp.items():
+            for take in range(min(quantity,draws-used)+1):
+                updated=tuple(min(t.count,v+s*take) for t,v,s in zip(targets,values,sig))
+                new[(used+take,uncertain+(0 if known else take),updated)]+=weight*choose(quantity,take)
+        dp=new
+        if len(dp)>500000:raise ValueError('條件組合過於複雜，請縮小目標數量。')
+    total=Fraction()
+    for (used,uncertain,values),weight in dp.items():
+        goals=[value>=t.count for value,t in zip(values,targets)]
+        if used==draws and (all(goals) if mode=='AND' else any(goals)) and choose(unknown_total,uncertain):
+            total+=Fraction(weight*choose(state.deck_size()-known_total,uncertain),choose(unknown_total,uncertain))
+    return total/choose(state.deck_size(),draws)
 
 
 def prize_distribution(state, ids):

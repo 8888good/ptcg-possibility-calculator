@@ -19,3 +19,13 @@ Packaged 1.4: native/source reports identical; probabilities and counts match th
 
 1.5 — 2026-11-28: 189 tests passed. New checks cover used Boss after Moon Cycle, washed-away initial hand, discard costs, distinct physical copies, turn reset, paired strategy denominators, and previous real-use records.
 Native/source full reports and final packaged source bytecode match. Independent Windows startup PASS.
+
+1.6 — 2026-11-28: 201 automated tests passed. Native/source reports match for screenshot first-player turn 2 and all-Mega-prized conditional scenario. Packaged bytecode and independent Windows startup verified.
+
+1.7 — 2026-11-28: 209 tests passed. Native/source full reports match for old search-observed save with all 6 prizes still hidden. Search completion, draw/shuffle updates, legacy migration, no private-world inference after regeneration, pending-search guard, and hypothetical count editing verified.
+
+1.8 — 2026-11-28: 209 tests passed. Zero-result and tiny-positive display verified; four-branch details integrated into order comparison, rules tab last. Native/source full reports match and match 1.7 calculations after version field normalization. Packaged modules match final source; native Windows startup verified.
+
+1.9 — 2026-11-28: 209 tests passed. Visible branch renumbering preserves original IDs; continuation spacing and source-label removal verified. Native/source complete reports match the earlier calculation after version normalization. Packaged modules match final source; native Windows startup verified.
+
+2.0 — 2026-11-28: 209 tests passed. Separate held/used columns, concise opening titles, and direct Moon use with already-complete requirements verified in native Qt views. Per-branch setup diagnostics count actual preparation actions. Native/source reports match; all previous calculation fields match 1.7 after version normalization and excluding new diagnostic fields. Packaged modules match final source; native Windows startup verified.

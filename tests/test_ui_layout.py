@@ -144,7 +144,9 @@ def test_effect_analysis_worker_and_manual_context(tmp_path):
     assert '寶可平板' in w.paths_view.toPlainText()
     assert w.result_tabs.tabText(2) == '操作步驟'
     assert w.result_tabs.tabText(1) == '搭配使用'
-    assert w.result_tabs.tabText(5) == '規則說明'
+    assert w.result_tabs.tabText(w.result_tabs.count()-1) == '規則說明'
+    assert w.result_tabs.tabText(5)=='順序比較'
+    assert not hasattr(w,'branch_view')
     assert '啟發式' not in w.paths_view.toPlainText()
     assert '最佳策略' in w.analysis_rules_view.toPlainText()
     assert w.report['result']['targets'][0]['methods'][1]['examples']

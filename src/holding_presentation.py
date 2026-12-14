@@ -3,13 +3,22 @@ from html import escape
 from .result_presentation import percent, frequency
 from .adaptive_presentation import branch_text, flow_text
 from .order_presentation import table as order_table, steps as order_steps
+from .result_visibility import positive,rate,EMPTY,display_name
+
+
+def plan_title(plan):
+    if plan['title']=='莉莉艾／月光循環：兩種順序與四分支':
+        return '先用月光循環' if plan.get('recommended_order')=='ability_first' else '先用莉莉艾'
+    return display_name(plan['title'])
 
 
 def summary(state,targets,result):
     goals = '；'.join('／'.join(state.deck.cards[cid].name for cid in sorted(t.ids))+f' {t.count} 張' for t in targets)
-    relation = '要同時保留' if result['mode']=='AND' else '保留任一項即可'
+    relation = '全部目標都要達成' if result['mode']=='AND' else '任一目標達成即可'
     cells = []
     for index,plan in enumerate(result['plans']):
+        if not positive(plan):continue
+        plan={**plan,'title':plan_title(plan)}
         instructions = plan['instructions']
         # Always show the mandatory Meow step; full conditional rules are in
         # the instructions tab and are fixed before any trial is sampled.
@@ -35,30 +44,34 @@ def summary(state,targets,result):
                      f'<p style="font-size:28px;color:#91e6d8;"><b>{value}</b></p>'
                      f'<p>{escape(explanation)}</p>'+order_table(plan)+'</td>')
         if result.get('supporter_goals') and plan['available']:
-            cells[-1] = cells[-1][:-5]+'<p>整體目標達成且仍有支援者次數：'+percent(plan['supporter_slot_probability'])+'</p></td>'
+            if plan['supporter_slot_probability']:
+                cells[-1] = cells[-1][:-5]+'<p>整體目標達成且仍有支援者次數：'+rate(plan['supporter_slot_probability'])+'</p></td>'
     return ('<html><body style="color:#dfebf8;">'
             f'<p><b>{escape(result["checkpoint"])}</b><br>{relation}：{escape(goals)}</p>'
-            '<table width="100%" cellspacing="5" cellpadding="8"><tr>'+''.join(cells)+'</tr></table>'
-            '<p>兩個百分比各自對應上方的做法，不混在一起，也不相加。完整規則見「規則說明」。</p>'
-            '<p>不加入下回合抽牌或效果；對手回合造成的手牌變動不模擬。這是目標達成機率，不是勝率。</p></body></html>')
+            +('<table width="100%" cellspacing="5" cellpadding="8"><tr>'+''.join(cells)+'</tr></table>' if cells else '<p>'+EMPTY+'</p>')+'</body></html>')
 
 
 def instructions(result):
     lines = []
     for index,plan in enumerate(result['plans']):
-        lines += [f'做法 {chr(65+index)}：{plan["title"]}']
+        if not positive(plan):continue
+        lines += [f'做法 {chr(65+index)}：{plan_title(plan)}']
         if not plan['available']:
             lines += ['目前無法照做：'+plan['reason'],'']
             continue
-        lines.append(order_steps(plan) if result['effects'] else '不執行其他操作，檢查目前持有或本回合已使用紀錄。')
+        orders=[report for report in plan.get('orders',[]) if positive(report)]
+        if plan['title']=='莉莉艾／月光循環：兩種順序與四分支' and len(orders)==1:
+            lines.append(flow_text(orders[0].get('branches',{})))
+        else:
+            lines.append(order_steps(plan) if result['effects'] else '不執行其他操作，檢查目前持有或本回合已使用紀錄。')
         lines.append('')
-    return '\n'.join(lines)
+    return display_name('\n'.join(lines)) or EMPTY
 
 
 def details(result):
-    lines = ['事件：操作完成時持有或本回合已使用目標卡', '時間：'+result['checkpoint'],
-             '下回合自然抽牌：0 張；下回合效果：不使用', '方法：'+result['method'],'']
+    lines = ['時間：'+result['checkpoint'], '方法：'+result['method'],'']
     for plan in result['plans']:
+        if not positive(plan):continue
         lines.append(plan['title'])
         if not plan['available']:
             lines += ['未試算：'+plan['reason'],'']
@@ -76,6 +89,4 @@ def details(result):
             lines.extend('  '+step['text'] for step in example['steps'])
             lines.extend(f'  {g["names"]}：持有 {g["held"]} 張，已用 {g.get("used",0)} 張，去重達成 {g.get("achieved",g["held"])}/{g["required"]} 張' for g in example['goals'])
         lines.append('')
-    lines += result['warnings']
-    lines += ['未納入的其他卡文：'+('、'.join(result['unsupported']) or '無'),result.get('assumptions','不使用卡牌效果，只檢查現有手牌。')]
-    return '\n'.join(lines)
+    return display_name('\n'.join(lines))

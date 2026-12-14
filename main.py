@@ -18,6 +18,8 @@ def main():
     parser.add_argument('--next-extra', type=int, default=0)
     parser.add_argument('--with-effects', action='store_true', help='使用含已支援卡牌效果的模擬分析')
     parser.add_argument('--samples', type=int, default=1000, help='含效果模式的模擬次數')
+    parser.add_argument('--turn',type=int,help='手動牌局目前自己的第幾回合')
+    parser.add_argument('--first-player',action='store_true',default=None,help='手動牌局為先攻')
     data_root = Path(sys.executable).resolve().parent if getattr(sys, 'frozen', False) else ROOT
     parser.add_argument('--data-dir', type=Path, default=data_root / 'data')
     parser.add_argument('--self-check', action='store_true', help='啟動介面後自動關閉，供封裝驗證')
@@ -51,7 +53,12 @@ def main():
                 from src.acquisition_probability import analyze_acquisition
                 if args.draws or args.next_extra:
                     raise ValueError('留手分析不加入額外抽牌或下回合抽牌，請移除 draws／next-extra。')
-                result = analyze_acquisition(state, targets, samples=args.samples)
+                context={}
+                if args.turn is not None:
+                    if args.turn<1:raise ValueError('自己的回合數須至少為1。')
+                    context['turn']=args.turn
+                if args.first_player is not None:context['first_player']=args.first_player
+                result = analyze_acquisition(state, targets, samples=args.samples,context=context)
             else:
                 result = analyze(state, targets, args.draws, args.next_extra)
             body = json.dumps(result, ensure_ascii=False, indent=2)

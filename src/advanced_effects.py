@@ -115,7 +115,8 @@ def apply_extra_effect(state, cid, target=None, defer_search=False):
                 new.training['deck_order'].remove(target)
                 new.zones['hand'][target] = new.zones['hand'].get(target, 0)+1
             core.shuffle_deck(new)
-            new.training['search_observed'] = True
+            from .deck_knowledge import observe_deck
+            observe_deck(new)
             core.log(new, '使用 '+state.deck.cards[cid].name+'，檢索完成並重洗牌庫。')
     new.zones['discard'][cid] = new.zones['discard'].get(cid, 0)+1
     new.validate()
