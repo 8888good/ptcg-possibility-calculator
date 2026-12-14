@@ -1,0 +1,21 @@
+........................................................................ [ 44%]
+........................................................................ [ 88%]
+..................                                                       [100%]
+162 passed in 16.90s
+
+Packaged 1.2 exact screenshot routes: source/native reports identical; fractions 383157/433160 and 1357/6188, PASS.
+
+Packaged typed draw/search analysis: Pokemon and supporter targets, 100 trials each, all report fields identical to source, PASS.
+
+Live official Taiwan deck import: 60 cards, H=1 I=43 J=7 basic-energy=9, PASS.
+ACE SPEC attributes checked against the official filtered search, PASS.
+Windows native EXE: independent startup, screenshot, clean exit, PASS.
+
+1.3 — 2026-11-28: 181 automated tests passed. Adaptive draw-dependent decisions, failure denominators, visible-information decisions, setup cost preference, GUI instructions tab: PASS.
+Packaged 1.3: native/source full reports identical for screenshot scenario (100 trials); Windows independent startup and screenshot: PASS.
+
+1.4 — 2026-11-28: 181 tests passed; presentation follow-up: 40 checks passed. Narrative steps and separate rules rendered.
+Packaged 1.4: native/source reports identical; probabilities and counts match the 1.3 baseline; independent Windows startup PASS.
+
+1.5 — 2026-11-28: 189 tests passed. New checks cover used Boss after Moon Cycle, washed-away initial hand, discard costs, distinct physical copies, turn reset, paired strategy denominators, and previous real-use records.
+Native/source full reports and final packaged source bytecode match. Independent Windows startup PASS.

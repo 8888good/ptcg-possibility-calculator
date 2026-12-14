@@ -1,0 +1,94 @@
+{
+  "TW-14186": {
+    "name": "利歐路",
+    "effect_hash": "28323d31c7f9dbe1a7f1a53cc1e69ab6456581a10dac3aead114dc424121fc09",
+    "type": "Fighting",
+    "has_rule_box": false,
+    "stage": "基礎",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/14186/",
+    "verified_date": "2026-11-27"
+  },
+  "TW-16386": {
+    "name": "利歐路",
+    "effect_hash": "28323d31c7f9dbe1a7f1a53cc1e69ab6456581a10dac3aead114dc424121fc09",
+    "type": "Fighting",
+    "has_rule_box": false,
+    "stage": "基礎",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/16386/",
+    "verified_date": "2026-11-27"
+  },
+  "TW-14751": {
+    "name": "利歐路",
+    "effect_hash": "28323d31c7f9dbe1a7f1a53cc1e69ab6456581a10dac3aead114dc424121fc09",
+    "type": "Fighting",
+    "has_rule_box": false,
+    "stage": "基礎",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/14751/",
+    "verified_date": "2026-11-27"
+  },
+  "TW-14196": {
+    "name": "超級路卡利歐ex",
+    "effect_hash": "84b70bfb3e0e78a2b0f48f5bc3e3962f40cc5c56f57bd215c660e51f8033b3e5",
+    "type": "Fighting",
+    "has_rule_box": true,
+    "stage": "1階進化",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/14196/",
+    "verified_date": "2026-11-27",
+    "evolves_from": "利歐路"
+  },
+  "TW-16843": {
+    "name": "太陽岩",
+    "effect_hash": "ff1a98f81ab38331bc7479804647347927f17987ecb120428149f0c877aaca3c",
+    "type": "Fighting",
+    "has_rule_box": false,
+    "stage": "基礎",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/16843/",
+    "verified_date": "2026-11-27"
+  },
+  "TW-16380": {
+    "name": "太陽岩",
+    "effect_hash": "ff1a98f81ab38331bc7479804647347927f17987ecb120428149f0c877aaca3c",
+    "type": "Fighting",
+    "has_rule_box": false,
+    "stage": "基礎",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/16380/",
+    "verified_date": "2026-11-27"
+  },
+  "TW-16842": {
+    "name": "月石",
+    "effect_hash": "5ccd8c66d7a5f20e5a4d95dbe8713c806ae9fc27334a2a9c2ed7106bbd98c29b",
+    "type": "Fighting",
+    "has_rule_box": false,
+    "stage": "基礎",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/16842/",
+    "verified_date": "2026-11-27"
+  },
+  "TW-13981": {
+    "name": "幕下力士",
+    "effect_hash": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "type": "Fighting",
+    "has_rule_box": false,
+    "stage": "基礎",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/13981/",
+    "verified_date": "2026-11-27"
+  },
+  "TW-13982": {
+    "name": "鐵掌力士",
+    "effect_hash": "1261c22eaaaf332ad8d3d269cc0cd28a729d0b7d6cbb09d3c50ce49ba96870b3",
+    "type": "Fighting",
+    "has_rule_box": false,
+    "stage": "1階進化",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/13982/",
+    "verified_date": "2026-11-27",
+    "evolves_from": "幕下力士"
+  },
+  "TW-18038": {
+    "name": "喵喵ex",
+    "effect_hash": "9407c801dc3a5ebab35e78b70a72948e232132946f1c1b80a4aabb0dcd4f009d",
+    "type": "Colorless",
+    "has_rule_box": true,
+    "stage": "基礎",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/18038/",
+    "verified_date": "2026-11-27"
+  }
+}

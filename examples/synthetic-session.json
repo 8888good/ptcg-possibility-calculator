@@ -1,0 +1,64 @@
+{
+  "schema_version": 1,
+  "deck": {
+    "name": "合成示範：非真實卡牌／非比賽牌組",
+    "cards": [
+      {
+        "card_id": "test-a",
+        "name": "測試關鍵卡 A（非真實卡）",
+        "mark": "H",
+        "kind": "trainer",
+        "set_id": "",
+        "number": "",
+        "source": "",
+        "effect_text": "",
+        "ace_spec": false,
+        "basic_energy_type": "",
+        "implementation_status": "unsupported",
+        "quantity": 4
+      },
+      {
+        "card_id": "test-b",
+        "name": "測試基礎寶可夢 B（非真實卡）",
+        "mark": "I",
+        "kind": "basic_pokemon",
+        "set_id": "",
+        "number": "",
+        "source": "",
+        "effect_text": "",
+        "ace_spec": false,
+        "basic_energy_type": "",
+        "implementation_status": "unsupported",
+        "quantity": 4
+      },
+      {
+        "card_id": "manual-fire",
+        "name": "手動基本火能量",
+        "mark": "",
+        "kind": "basic_energy",
+        "set_id": "",
+        "number": "",
+        "source": "",
+        "effect_text": "",
+        "ace_spec": false,
+        "basic_energy_type": "火",
+        "implementation_status": "unsupported",
+        "quantity": 52
+      }
+    ]
+  },
+  "zones": {
+    "hand": {
+      "test-b": 1,
+      "manual-fire": 6
+    },
+    "discard": {
+      "manual-fire": 13
+    },
+    "prize": {},
+    "board": {},
+    "lost": {}
+  },
+  "unknown_prizes": 6,
+  "note": "這是合成功能測試資料，版本 ID 與卡名均不代表真實實體卡。"
+}

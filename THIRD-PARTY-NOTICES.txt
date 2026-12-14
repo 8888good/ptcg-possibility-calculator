@@ -1,0 +1,21 @@
+This application uses unmodified third-party runtimes and libraries:
+
+Python 3.12 — Python Software Foundation
+https://www.python.org/
+https://docs.python.org/3/license.html
+
+Qt / PySide6 / shiboken6 6.12.0 — The Qt Company and contributors
+Package metadata license: LGPL-3.0-only OR GPL-2.0-only OR GPL-3.0-only.
+https://code.qt.io/cgit/pyside/pyside-setup.git/
+https://code.qt.io/cgit/qt/qtbase.git/
+https://download.qt.io/official_releases/QtForPython/pyside6/
+The Windows distribution uses dynamically linked Qt libraries. They are kept
+separate in _internal and have not been modified. Windows fonts are not bundled.
+
+PyInstaller 6.22.3 — PyInstaller contributors
+https://pyinstaller.org/
+https://github.com/pyinstaller/pyinstaller
+
+The source archive includes the application's complete Python source and build
+instructions. The tests additionally use pytest (MIT), which is not required
+in the packaged application.

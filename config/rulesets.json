@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "collection_scope": {
+    "allowed_regulation_marks": [
+      "H",
+      "I",
+      "J"
+    ],
+    "manual_basic_energy": true
+  },
+  "validation_profile": "mvp-basic-validation-1",
+  "tournament_legality_verified": false,
+  "official_card_data_bundled": false,
+  "supported_card_effects": [
+    "ultra_ball",
+    "lillie",
+    "stretcher",
+    "pokepad",
+    "gong",
+    "switch"
+  ],
+  "effect_scope": "interactive_training_only",
+  "probability_scope": "pure_draw_public_information_only",
+  "supported_abilities": [
+    "moon_cycle",
+    "meow_catch"
+  ],
+  "supported_passive_effects": [
+    "rocket_tower_colorless_ability_lock"
+  ]
+}

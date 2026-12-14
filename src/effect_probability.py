@@ -1,0 +1,353 @@
+"""Public-information Monte Carlo rollouts under an explicit greedy policy.
+
+Every trial resamples hidden prizes AND a shuffled deck. Decisions before a
+search depend only on visible zones and the original catalogue. Only after
+paying for a search may its selection inspect the sampled deck's contents.
+This estimates this policy, never an optimal or oracle win probability.
+"""
+from collections import Counter
+import math
+import random
+from .models import integer, BOARD_SLOTS
+from .probability import validate_targets, analyze
+from .training import effect_key, eligible_targets, apply_effect, finish_ultra_search, draw_into_hand
+from .advanced_effects import (ability_key, top_pokemon, field_slots, blocked, profile, tower,
+                               validate_search_catalogue, play_hand_to_slot, use_ability)
+from .achievement import RouteCollector, action_step, draw_step, successful_route
+
+POLICY_VERSION = 'public-greedy-1'
+
+
+def wilson(successes, trials):
+    if not trials:
+        return None
+    z = 1.959963984540054
+    p = successes / trials
+    denominator = 1 + z*z/trials
+    center = (p + z*z/(2*trials))/denominator
+    radius = z*math.sqrt(p*(1-p)/trials + z*z/(4*trials*trials))/denominator
+    return [0. if successes == 0 else max(0., center-radius),
+            1. if successes == trials else min(1., center+radius)]
+
+
+def reached(state, targets, mode):
+    values = [sum(state.zones['hand'].get(cid, 0) for cid in t.ids) >= t.count for t in targets]
+    return all(values) if mode == 'AND' else any(values)
+
+
+def sample_world(state, rng, context=None):
+    """Never copy a saved trial's deck order, prize identities or random seed."""
+    new = state.clone()
+    unknown = [cid for cid, count in state.pool().items() for _ in range(count)]
+    rng.shuffle(unknown)
+    public_keys = ('turn', 'first_player', 'supporter_used', 'abilities_used', 'energy_attached',
+                   'stadium_played', 'entered_turn', 'evolved_turn', 'bench_trigger')
+    old = dict(context or {})
+    old.update(state.training or {})
+    public = {key: old[key] for key in public_keys if key in old}
+    new.training = dict(public, seed=rng.getrandbits(64), mulligans=0, rng_step=0,
+                        turn=old.get('turn', 1), first_player=old.get('first_player', False),
+                        supporter_used=old.get('supporter_used', False),
+                        prizes=unknown[:state.unknown_prizes], deck_order=unknown[state.unknown_prizes:], log=[])
+    new.training['opponent_bench_available']=True
+    from .goal_progress import resample
+    resample(state,new,rng)
+    return new
+
+
+class Policy:
+    def __init__(self, state, targets, mode, allow_meow=True, ordered=False, goal_mode='held_or_used', order='ability_first'):
+        self.targets, self.mode = targets, mode
+        self.allow_meow, self.ordered = allow_meow, ordered
+        self.goal_mode,self.order=goal_mode,order
+        self.require_meow=False
+        self.effects = {cid: effect_key(card) for cid, card in state.deck.cards.items()}
+        self.abilities = {cid: ability_key(card) for cid, card in state.deck.cards.items()}
+        self.allowed = {}
+        self.warnings = []
+        for key in ('ultra_ball', 'pokepad', 'gong', 'meow_catch'):
+            try:
+                validate_search_catalogue(state, key)
+            except ValueError as exc:
+                self.allowed[key] = set()
+                self.warnings.append(str(exc))
+                continue
+            self.allowed[key] = {cid for cid, card in state.deck.cards.items() if
+                (key == 'ultra_ball' and card.kind in {'pokemon', 'basic_pokemon'}) or
+                (key == 'pokepad' and card.kind in {'pokemon', 'basic_pokemon'} and not profile(card)['has_rule_box']) or
+                (key == 'gong' and ((card.kind == 'basic_energy' and card.basic_energy_type == '鬥') or
+                                   (card.kind == 'basic_pokemon' and profile(card)['type'] == 'Fighting'))) or
+                (key == 'meow_catch' and card.subtype == '支援者卡')}
+
+    def missing_value(self, state, cid):
+        if self.goal_mode=='held_or_used':
+            from .goal_progress import target_counts
+            return sum(100 for target,count in zip(self.targets,target_counts(state,self.targets)) if cid in target.ids and count<target.count)
+        return sum(100 for t in self.targets if cid in t.ids and
+                   sum(state.zones['hand'].get(k, 0) for k in t.ids) < t.count)
+
+    def value(self, state, cid):
+        """Score visible utility. No deck order or hidden prize access here."""
+        card, t = state.deck.cards[cid], state.training
+        score = self.missing_value(state, cid)
+        field = [top_pokemon(state, slot) for slot in field_slots(state)]
+        moon = any(self.abilities[k] == 'moon_cycle' for k in field)
+        sun = any(state.deck.cards[k].name == '太陽岩' for k in field)
+        free = any(not top_pokemon(state, f'bench{i}') for i in range(1, 6))
+        if free and ((self.abilities[cid] == 'moon_cycle' and not moon) or (card.name == '太陽岩' and not sun)):
+            score += 25
+        if card.kind == 'basic_energy' and card.basic_energy_type == '鬥' and not t.get('abilities_used', {}).get('moon_cycle') and moon:
+            score += 24
+        if self.allow_meow and self.abilities[cid] == 'meow_catch' and free and not t.get('abilities_used', {}).get('killer') and not blocked(state, cid):
+            score += 30
+        key = self.effects[cid]
+        if key == 'lillie' and not t['supporter_used'] and not (t['turn'] == 1 and t['first_player']):
+            score += 20
+        if key in {'ultra_ball', 'pokepad', 'gong', 'stretcher'}:
+            score += 10
+        return score
+
+    def best(self, state, ids):
+        # A setup piece already in hand need not be searched for again.
+        # Keep its value for discard decisions, but avoid acquiring duplicates.
+        hand = state.zones['hand']
+        def useful(cid):
+            if self.missing_value(state,cid): return True
+            card = state.deck.cards[cid]
+            if self.abilities[cid] in {'moon_cycle','meow_catch'}:
+                return not any(q and self.abilities[k]==self.abilities[cid] for k,q in hand.items())
+            if card.name=='太陽岩':
+                return not any(q and state.deck.cards[k].name=='太陽岩' for k,q in hand.items())
+            if card.kind=='basic_energy' and card.basic_energy_type=='鬥':
+                return not any(q and state.deck.cards[k].kind=='basic_energy' and state.deck.cards[k].basic_energy_type=='鬥' for k,q in hand.items())
+            return True
+        choices = sorted(cid for cid in ids if useful(cid))
+        return max(choices, key=lambda cid: self.value(state, cid)) if choices else None
+
+    def search(self, state):
+        pending = state.training['pending_search']
+        key = pending.get('key', 'ultra_ball') if isinstance(pending, dict) else 'ultra_ball'
+        # Legal information: the card has been used and costs already paid.
+        targets = eligible_targets(state, key)
+        return finish_ultra_search(state, self.best(state, targets))
+
+    def action(self, state):
+        t, hand = state.training, state.zones['hand']
+        if not t['turn'] or t.get('game_over'):
+            return None
+        options = []
+        # Act on the entry trigger before another action closes its window.
+        trigger = t.get('bench_trigger')
+        if self.allow_meow and trigger and not t.get('abilities_used', {}).get('killer') and not blocked(state, trigger['cid']) and self.allowed['meow_catch'] and state.deck_size():
+            return ('ability', trigger['slot'], None)
+        field = [top_pokemon(state, slot) for slot in field_slots(state)]
+        moon = any(self.abilities[k] == 'moon_cycle' for k in field)
+        sun = any(state.deck.cards[k].name == '太陽岩' for k in field)
+        used = t.get('abilities_used', {})
+        if moon and sun and not used.get('moon_cycle') and state.deck_size():
+            energy = [cid for cid, q in hand.items() if q and state.deck.cards[cid].kind == 'basic_energy' and state.deck.cards[cid].basic_energy_type == '鬥']
+            if energy:
+                cost = min(sorted(energy), key=lambda cid: self.missing_value(state, cid))
+                slot = next(slot for slot in field_slots(state) if self.abilities[top_pokemon(state, slot)] == 'moon_cycle')
+                options.append((70, ('ability', slot, cost)))
+        free = next((f'bench{i}' for i in range(1, 6) if not top_pokemon(state, f'bench{i}')), None)
+        # Public remaining pool includes hidden prizes; it is NOT the true deck.
+        pool = state.pool()
+        for cid in sorted(hand):
+            if not hand[cid]:
+                continue
+            card, key = state.deck.cards[cid], self.effects[cid]
+            if free and not self.missing_value(state, cid):
+                setup = ((self.abilities[cid] == 'moon_cycle' and not moon) or
+                         (card.name == '太陽岩' and not sun))
+                if setup:
+                    options.append((45, ('place', cid, free)))
+                if self.allow_meow and self.abilities[cid] == 'meow_catch' and not used.get('killer') and not blocked(state, cid) and self.allowed['meow_catch'] and state.deck_size():
+                    options.append((55, ('place', cid, free)))
+            if key in {'ultra_ball', 'pokepad', 'gong'} and state.deck_size():
+                candidates = [k for k in self.allowed[key] if pool.get(k, 0)]
+                best = self.best(state, candidates)
+                if best and self.value(state, best) > 0:
+                    cost = Counter()
+                    if key == 'ultra_ball':
+                        remaining = Counter(hand)
+                        remaining[cid] -= 1
+                        for _ in range(2):
+                            choices = [k for k, q in remaining.items() if q]
+                            if not choices:
+                                break
+                            # Preserve targets up to their required count; excess
+                            # copies can pay costs without losing that progress.
+                            def loss(k):
+                                needed = any(k in target.ids and sum(remaining.get(x, 0) for x in target.ids) <= target.count for target in self.targets)
+                                return (1000 if needed else 0) + self.value(state, k)
+                            selected = min(sorted(choices), key=loss)
+                            cost[selected] += 1
+                            remaining[selected] -= 1
+                        if sum(cost.values()) != 2:
+                            continue
+                    # Prefer an inexpensive setup, and a direct missing goal,
+                    # rather than consuming two useful cards for the same setup.
+                    priority = (80 + min(30,self.value(state,best)/10)
+                                - 20*sum(cost.values())
+                                + (60 if self.missing_value(state,best) else 0))
+                    options.append((priority, ('search', cid, dict(cost))))
+            elif key == 'stretcher':
+                candidates = [k for k, q in state.zones['discard'].items() if q and state.deck.cards[k].kind in {'basic_pokemon', 'pokemon', 'basic_energy'}]
+                best = self.best(state, candidates)
+                if best and self.value(state, best) > 0:
+                    options.append((90 + min(30, self.value(state, best)/10), ('recover', cid, best)))
+            elif key == 'lillie' and not t['supporter_used'] and not (t['turn'] == 1 and t['first_player']) and (state.deck_size() or sum(hand.values()) > 1):
+                options.append((20, ('supporter', cid, None)))
+            elif key=='boss' and any(cid in target.ids for target in self.targets) and not t['supporter_used'] and not (t['turn']==1 and t['first_player']) and t.get('opponent_bench_available',True):
+                options.append((1000,('goal_supporter',cid,None)))
+        option_filter = getattr(self, 'option_filter', None)
+        if option_filter:
+            options = [option for option in options if option_filter(state, option[1])]
+        preferred={'ability'} if self.order=='ability_first' else {'supporter','goal_supporter'}
+        ordered_options=[option for option in options if option[1][0] in preferred]
+        if ordered_options:return max(ordered_options,key=lambda x:x[0])[1]
+        if self.ordered:
+            rank = {'recover':5, 'search':4, 'ability':3, 'place':2, 'supporter':1}
+            return max(options, key=lambda x: (rank[x[1][0]], x[0]))[1] if options else None
+        return max(options, key=lambda x: x[0])[1] if options else None
+
+    def run(self, state, cancel=None, trace=None, phase='current'):
+        from .goal_progress import fulfilled
+        goal=lambda s:((fulfilled(s,self.targets,self.mode) if self.goal_mode=='held_or_used' else reached(s,self.targets,self.mode)) and (not self.require_meow or s.training.get('abilities_used',{}).get('killer',False)))
+        for _ in range(128):
+            if cancel and cancel():
+                raise InterruptedError('分析已取消。')
+            action = self.action(state)
+            if goal(state):
+                # Boss can be played without washing away another held goal.
+                # Resolve that actual use instead of merely reporting it held.
+                boss=next((cid for cid,q in state.zones['hand'].items() if q and self.effects[cid]=='boss' and any(cid in target.ids for target in self.targets)),None)
+                t=state.training
+                if self.goal_mode=='held_or_used' and boss and not t['supporter_used'] and not(t['turn']==1 and t['first_player']) and t.get('opponent_bench_available',True):
+                    action=('goal_supporter',boss,None)
+                else:
+                    from .goal_progress import use_alone_finishes
+                    lillie=next((cid for cid,q in state.zones['hand'].items() if q and self.effects[cid]=='lillie' and use_alone_finishes(state,cid,self.targets,self.mode)),None)
+                    if self.goal_mode=='held_or_used' and lillie and not t['supporter_used'] and not(t['turn']==1 and t['first_player']) and (state.deck_size() or sum(state.zones['hand'].values())>1):
+                        action=('supporter',lillie,None)
+                    else:return state, True, False
+            if action is None:
+                return state, False, False
+            kind, source, argument = action
+            before = state
+            if kind == 'place':
+                state = play_hand_to_slot(state, source, argument)
+            elif kind == 'ability':
+                state = use_ability(state, source, argument)
+                if state.training.get('pending_search'):
+                    state = self.search(state)
+            elif kind == 'search':
+                state = apply_effect(state, source, discard=argument, defer_search=True)
+                state = self.search(state)
+            else:
+                state = apply_effect(state, source, target=argument)
+            if trace is not None:
+                from .adaptive_presentation import visible_condition, explain_action, describe_next
+                step = action_step(before, state, action, phase)
+                step.update(condition=visible_condition(before),reason=explain_action(before,action),
+                            decision=str(action),after_hand=dict(state.zones['hand']),
+                            next_action='目標已持有或成功使用，停止操作。' if goal(state)
+                            else describe_next(state,self.action(state)))
+                trace.append(step)
+        return state, goal(state), True
+
+
+def analyze_effects(state, targets, current_draws=0, next_extra_draws=0, mode='AND',
+                    cancel=None, samples=1000, seed=20261127, context=None):
+    state.validate()
+    validate_targets(state, targets, mode)
+    for value in (current_draws, next_extra_draws, samples, seed):
+        integer(value)
+    if not 1 <= samples <= 20000:
+        raise ValueError('模擬次數須介於1與20000。')
+    if current_draws > state.deck_size():
+        raise ValueError('本回合額外抽牌數超過剩餘牌庫。')
+    t = state.training or context or {}
+    if t.get('pending_search'):
+        raise ValueError('請先完成待處理的檢索。')
+    if t.get('search_observed') and state.unknown_prizes:
+        raise ValueError('此牌局已查看牌庫，尚未支援該資訊的後驗分布；請先公開剩餘獎賞再分析，不能重新假設均勻未知。')
+    if t.get('game_over') or t.get('turn', 1) < 1:
+        raise ValueError('請先配置戰鬥場並開始自己的回合；已結束的牌局需重新測起手。')
+    if not top_pokemon(state, 'active'):
+        raise ValueError('含效果分析需要戰鬥寶可夢，請先將一隻寶可夢放入戰鬥場。')
+    policy = Policy(state, targets, mode, goal_mode='hand')
+    rng = random.Random(seed)
+    totals = dict(current=0, next_start=0, next_end=0)
+    failures = rescued = limited = shortfall = 0
+    routes = RouteCollector()
+    for _ in range(samples):
+        if cancel and cancel():
+            raise InterruptedError('分析已取消。')
+        world = sample_world(state, rng, context)
+        trace = []
+        initial_route = successful_route(world, targets, []) if reached(world, targets, mode) else None
+        drawn = draw_into_hand(world, current_draws)
+        if current_draws:
+            trace.append(draw_step(world, drawn, 'current'))
+            world.training.pop('bench_trigger', None)
+        world, now, cap = policy.run(world, cancel, trace)
+        first_route = (initial_route or successful_route(world, targets, trace)) if now else None
+        if now:
+            routes.add('current', first_route)
+        limited += int(cap)
+        totals['current'] += now
+        if world.training['deck_order']:
+            world.training['turn'] += 1
+            world.training['supporter_used'] = False
+            world.training['abilities_used'] = {}
+            world.training['energy_attached'] = False
+            world.training['stadium_played'] = False
+            world.training.pop('bench_trigger', None)
+            drawn = draw_into_hand(world, 1)
+            trace.append(draw_step(world, drawn, 'next_start', natural=True))
+            start = now or reached(world, targets, mode)
+            if start and first_route is None:
+                first_route = successful_route(world, targets, trace)
+            shortfall += len(world.training['deck_order']) < next_extra_draws
+            drawn = draw_into_hand(world, next_extra_draws)
+            if next_extra_draws:
+                trace.append(draw_step(world, drawn, 'next_end'))
+            if not start:
+                world, end, cap = policy.run(world, cancel, trace, 'next_end')
+                limited += int(cap)
+                if end:
+                    first_route = successful_route(world, targets, trace)
+            else:
+                end = True
+        else:
+            start = end = now
+        totals['next_start'] += start
+        totals['next_end'] += end
+        if start:
+            routes.add('next_start', first_route)
+        if end:
+            routes.add('next_end', first_route)
+        if not now:
+            failures += 1
+            rescued += bool(end)
+            if end:
+                routes.add('next_given_failure', first_route)
+    unsupported = sorted({card.name for cid, card in state.deck.cards.items() if
+                          (card.kind == 'trainer' and not policy.effects[cid] and not tower(card)) or
+                          (card.kind in {'pokemon', 'basic_pokemon'} and card.effect_text and not policy.abilities[cid])})
+    return dict({key: count/samples for key, count in totals.items()},
+                next_given_failure=rescued/failures if failures else None,
+                confidence={**{key: wilson(count, samples) for key, count in totals.items()}, 'next_given_failure': wilson(rescued, failures)},
+                samples=samples, seed=seed, policy=POLICY_VERSION, limited_samples=limited,
+                draw_shortfall_samples=shortfall,
+                routes=routes.report(samples, failures),
+                routes_note='依成功試驗的實際行動順序分組，每個時點最多列出三組及各組的一次成功例子。占比為此類成功樣本占全部試驗的比例，並非事先選定此路線的成功率；條件機率改以本回合失敗樣本為分母。抽牌內容是模擬例子，不保證實際會抽到，也不表示最佳行動。',
+                baseline=analyze(state, targets, current_draws, next_extra_draws, mode, cancel),
+                current_draws=current_draws, next_extra_draws=next_extra_draws, mode=mode,
+                deck_size=state.deck_size(), unknown_pool=sum(state.pool().values()), prizes=[],
+                method='蒙地卡羅模擬／公開資訊貪婪策略',
+                included=['高級球', '寶可平板', '戰鬥鑼', '夜間擔架', '莉莉艾的決意', '月光循環', '殺手鐧捕捉'],
+                unsupported=unsupported, warnings=list(dict.fromkeys(policy.warnings)),
+                assumptions='目標為截至指定時點曾同時滿足手牌條件；已達成便計為成功。每次重新抽樣未知獎賞及牌庫，不讀練習局隱藏結果。優先回收／檢索缺少的關鍵卡，其次建立抽牌特性，最後使用洗手抽牌支援者；非最佳策略搜尋。額外抽牌先於效果執行，不能重複填入已模擬效果的抽牌數。下回合重置支援者及特性次數並自然抽一張；無牌可抽不繼續行動。未知卡文、對手干擾、攻擊、取獎賞不模擬。95%區間僅表示抽樣誤差，不包含策略或未支援效果偏差。')

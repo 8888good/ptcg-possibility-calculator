@@ -1,0 +1,13 @@
+[project]
+name = "ptcg-strategy-assistant"
+version = "1.2"
+description = "繁體中文 PTCG 練習用抽牌機率分析桌面工具"
+requires-python = ">=3.12"
+dependencies = ["PySide6>=6.8,<7"]
+
+[project.optional-dependencies]
+test = ["pytest>=8,<10"]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
