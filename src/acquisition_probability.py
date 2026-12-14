@@ -30,6 +30,7 @@ class AcquisitionPolicy(Policy):
             return self.route=='search'
         if kind=='supporter':
             return self.route=='draw'
+        if kind=='item_draw':return self.route=='draw'
         if kind=='ability':
             return self.route=='draw' if ability_key(state.deck.cards[top_pokemon(state,source)])=='moon_cycle' else self.allow_meow
         if kind=='place':
@@ -87,7 +88,7 @@ def new_method(state,target,route,meow,context):
     policy = AcquisitionPolicy(state,[target],route,meow)
     ident = 'draw_only' if route=='draw' else ('search_meow' if meow else 'search_without_meow')
     title = '靠抽牌（不檢索）' if route=='draw' else ('靠檢索（使用喵喵ex）' if meow else '靠檢索（不使用喵喵ex）')
-    sources = can_search_type(state,policy,target.ids,meow) if route=='search' else sorted({c.name for c in state.deck.cards.values() if effect_key(c)=='lillie' or ability_key(c)=='moon_cycle'})
+    sources = can_search_type(state,policy,target.ids,meow) if route=='search' else sorted({c.name for c in state.deck.cards.values() if effect_key(c) in {'lillie','auto_draw','auto_shuffle_draw'} or ability_key(c)=='moon_cycle'})
     available,reason = True,''
     if route=='search' and not sources:
         available,reason = False,'目前牌組沒有已支援、符合此目標種類的檢索效果；不代表其他實體卡也不能檢索。'
@@ -95,12 +96,12 @@ def new_method(state,target,route,meow,context):
         reason = meow_block(state,context)
         available = not reason
     if route=='draw':
-        instructions = ['只使用目前可發動的月光循環與莉莉艾的決意抽牌；可從手牌放入月石／太陽岩補齊條件。',
+        instructions = ['只使用目前可發動的月光循環與已支援抽牌卡；可從手牌放入月石／太陽岩補齊條件。',
                         '不使用任何牌庫檢索、喵喵ex 或棄牌回收。每次後檢查目標，湊齊就停手保留。']
     elif meow:
         instructions = ['可用高級球先檢索喵喵ex（須另外棄兩張），或使用手牌／仍有效入場觸發的喵喵ex。',
                         '放到空備戰席後立即使用殺手鐧捕捉，優先取得目標支援者。',
-                        '不抽牌、不使用回收，也不把取得的關鍵支援者用掉；最後檢查手牌。']
+                        '取得目標前不抽牌、不使用回收；取得後可依法使用目標，或保留在手牌。']
     else:
         instructions = ['僅使用目前可用的高級球、寶可平板及戰鬥鑼，依各卡範圍取得目標。',
                         '不使用抽牌效果、喵喵ex 或棄牌回收。高級球先另棄兩張；湊齊就停手保留。']
@@ -130,6 +131,8 @@ def analyze_acquisition(state,targets,mode='AND',cancel=None,samples=1000,seed=2
               'note':'每個條件獨立試算抽牌與檢索做法，不能相加或相乘。搭配使用的整體AND／OR結果另列；仍只檢查本回合操作後的手牌。回收不混作檢索。'}
     result['known_deck_counts']=[dict(card_id=cid,name=state.deck.cards[cid].name,deck_count=q,
         prize_count=state.pool()[cid]-q+state.zones['prize'].get(cid,0)) for cid,q in sorted(state.known_deck_counts.items())]
+    from .auto_support import support_rows
+    result['support_audit']=support_rows(state)
     result['deck_knowledge_source']=(state.training or {}).get('deck_knowledge_source','manual_constraints' if state.known_deck_counts else 'unknown')
     allowed,slot_reason = supporter_slot(state,context)
     result['initial_supporter_slot'] = {'allowed':allowed,'reason':slot_reason}

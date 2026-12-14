@@ -82,6 +82,41 @@ def test_card_mark_stage_and_normalized_energy():
         parse_card_page(detail('卡片甲'), 6, '卡片乙')
 
 
+@pytest.mark.parametrize('kind',list('草火水雷超鬥惡鋼'))
+@pytest.mark.parametrize('wrapper',['{}','【{}】','〖{}〗'])
+def test_basic_energy_bracket_names_are_canonical(kind,wrapper):
+    name='基本'+wrapper.format(kind)+'能量'
+    card=parse_card_page(detail(name,mark='G',subtype='基本能量卡'),7,name)
+    assert card.name==f'基本{kind}能量' and card.card_id==f'basic-energy:{kind}'
+    assert card.basic_energy_type==kind and card.mark==''
+
+
+def test_energy_icon_alias_requires_matching_type_and_official_basic_category():
+    html=detail('基本<img src="/various_images/energy/Grass.png">能量',subtype='基本能量卡')
+    assert parse_card_page(html,7,'基本【草】能量').basic_energy_type=='草'
+    with pytest.raises(ValueError,match='不一致'):parse_card_page(html,7,'基本【火】能量')
+    with pytest.raises(ValueError,match='不一致'):
+        parse_card_page(detail('基本草能量',subtype='特殊能量卡'),7,'基本【草】能量')
+    with pytest.raises(ValueError,match='種類無法確認'):
+        parse_card_page(detail('基本【妖】能量',subtype='基本能量卡'),7,'基本【妖】能量')
+
+
+def test_bracket_energy_full_import_merges_printings_and_reuses_cache(tmp_path):
+    rows=[{'cardId':1,'cardName':'測試基礎','count':4}, {'cardId':2,'cardName':'測試物品','count':4},
+          {'cardId':3,'cardName':'基本【草】能量','count':26},{'cardId':4,'cardName':'基本草能量','count':26}]
+    def fetch(url):
+        if '/deck-build/' in url:return page(rows)
+        if url.endswith('/3/'):return detail('基本草能量',mark='G',subtype='基本能量卡')
+        if url.endswith('/4/'):return detail('基本【草】能量',mark='F',subtype='基本能量卡')
+        return fake_fetch(url)
+    state=import_website('aaaaaa-bbbbbb-cccccc',tmp_path,fetch=fetch)
+    assert state.deck.counts['basic-energy:草']==52 and len(state.deck.cards)==3
+    def cached(url):
+        assert '/deck-build/' in url
+        return fetch(url)
+    assert import_website('aaaaaa-bbbbbb-cccccc',tmp_path,fetch=cached)==state
+
+
 def test_import_cache_and_cancel(tmp_path):
     state = import_website('aaaaaa-bbbbbb-cccccc', tmp_path, fetch=fake_fetch)
     state.validate()

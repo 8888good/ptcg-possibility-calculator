@@ -2,6 +2,7 @@
 from collections import Counter
 from .models import BOARD_SLOTS
 from .advanced_effects import top_pokemon, ability_key
+from .auto_support import template
 
 PHASES = {'current': '本回合', 'next_start': '下回合開始', 'next_end': '下回合'}
 
@@ -51,6 +52,13 @@ def action_step(before, after, action, phase):
         step.update(card_id=source, name=before.deck.cards[source].name)
         if kind=='goal_supporter':
             detail=f'使用支援者「{step["name"]}」；對手的可選擇備戰條件依設定視為成立，記錄本回合已使用。'
+        elif kind in {'supporter','item_draw'} and (spec:=template(before.deck.cards[source])) and spec['key'] in {'auto_draw','auto_shuffle_draw'}:
+            drawn=hand_after.copy()
+            if spec['key']=='auto_draw':drawn.subtract(hand_before);drawn[source]+=1
+            step['drawn']=card_rows(after,drawn)
+            if spec['key']=='auto_shuffle_draw':step['returned_hand_count']=sum(hand_before.values())-1
+            prefix='將其餘手牌洗回，' if spec['key']=='auto_shuffle_draw' else ''
+            detail=f'使用'+('支援者' if spec['supporter'] else '物品')+f'「{step["name"]}」；{prefix}抽 {sum(r["count"] for r in step["drawn"])} 張，本次抽到 {names(step["drawn"])}。'
         elif kind == 'supporter':
             step['drawn'] = card_rows(after, hand_after)
             step['returned_hand_count'] = sum(hand_before.values())-1

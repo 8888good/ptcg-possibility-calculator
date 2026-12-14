@@ -24,7 +24,7 @@ def test_decisions_react_to_draws_and_explain_actual_cost_and_next_action():
     assert '先使用支援者' in text
     assert '接下來依結果分支' in text
     assert '手牌：' not in text and '選擇原因：' not in text
-    assert '另外棄掉' in text
+    assert '另棄2張非關鍵卡' in text and '另外棄掉' not in text
     assert plan['denominator']==150
     assert plan['probability']==plan['successes']/150
 
@@ -46,7 +46,7 @@ def test_failed_trials_remain_in_branch_report_and_success_denominator():
     assert root['visits']==100
     assert 0 < root['successes'] < root['visits']
     assert plan['successes']==root['successes']
-    assert '目標尚未補足' in instructions(result)
+    assert '未達成目標' in instructions(result)
 
 
 def test_setup_uses_cheaper_gong_and_does_not_search_for_duplicate_moon():

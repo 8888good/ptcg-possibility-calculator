@@ -2,7 +2,7 @@
 from html import escape
 from .result_presentation import percent
 from .holding_presentation import summary as combined_summary, instructions as combined_instructions, details as combined_details
-from .adaptive_presentation import branch_text, flow_text
+from .adaptive_presentation import branch_text, flow_text, simple_action_text
 from .order_presentation import steps as order_steps
 from .result_visibility import positive,rate,EMPTY,display_name
 
@@ -24,7 +24,9 @@ def summary(state,targets,result):
             continue
         methods=[method for method in target['methods'] if positive(method)]
         if not methods:
-            lines.append('<p>'+EMPTY+'</p>');continue
+            message=('本次單獨抽牌／檢索沒有成功結果；請到「搭配使用」或「順序比較」查看混合操作。'
+                     if any(positive(plan) for plan in result['overall']['plans']) else EMPTY)
+            lines.append('<p>'+message+'</p>');continue
         extra = '<td>上手且本回合仍有支援者次數</td>' if target['supporter_target'] else ''
         lines.append('<table width="100%" cellspacing="0" cellpadding="8" border="1" style="border-color:#34465e;">'
                      '<tr bgcolor="#243b56"><td>取得方式</td><td>持有或本回合已使用</td>'+extra+'</tr>')
@@ -116,6 +118,7 @@ def rules(result):
             if method.get('supporter_note'):lines.append(method['supporter_note'])
             if not method['available']:lines.append(method['reason'])
     lines += list(dict.fromkeys(overall.get('warnings',[])+result.get('warnings',[])))
+    lines += ['匯入自動辨識：']+[row['name']+'：'+row['status']+'；'+row['reason'] for row in result.get('support_audit',[])]
     lines.append('未納入的其他卡文：'+('、'.join(overall.get('unsupported',[])) or '無'))
     lines.append('限定精確路線只執行所列步驟，各路線獨立，不額外追加其他抽牌或下回合抽牌。')
     lines.append(overall.get('assumptions',''))
@@ -148,4 +151,4 @@ def details(result):
                 lines += ['  '+step['text'] for step in example['steps']]
             lines.append('')
     lines += ['搭配使用的整體結果：',combined_details(result['overall'])]
-    return '\n'.join(lines)
+    return simple_action_text('\n'.join(lines))

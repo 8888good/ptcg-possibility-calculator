@@ -1,8 +1,8 @@
 """Display the predeclared procedure directly with its own end-hand rate."""
 from html import escape
 from .result_presentation import percent, frequency
-from .adaptive_presentation import branch_text, flow_text
-from .order_presentation import table as order_table, steps as order_steps
+from .adaptive_presentation import branch_text, flow_text, simple_action_text
+from .order_presentation import table as order_table, steps as order_steps, visible_orders
 from .result_visibility import positive,rate,EMPTY,display_name
 
 
@@ -37,12 +37,11 @@ def summary(state,targets,result):
         else:
             value = '目前無法照做'
             explanation = plan['reason']
+        ordered=bool(visible_orders(plan))
+        body=(order_table(plan) if ordered else f'<ol>{steps}</ol><p style="font-size:28px;color:#91e6d8;"><b>{value}</b></p><p>{escape(explanation)}</p>')
         cells.append('<td width="49%" valign="top" bgcolor="#1c3049" style="padding:10px;">'
                      f'<p><b>做法 {chr(65+index)}：{escape(plan["title"])}</b></p>'
-                     f'<ol>{steps}</ol>'
-                     '<p>成功：結束時持有，或本回合已使用：</p>'
-                     f'<p style="font-size:28px;color:#91e6d8;"><b>{value}</b></p>'
-                     f'<p>{escape(explanation)}</p>'+order_table(plan)+'</td>')
+                     +body+'</td>')
         if result.get('supporter_goals') and plan['available']:
             if plan['supporter_slot_probability']:
                 cells[-1] = cells[-1][:-5]+'<p>整體目標達成且仍有支援者次數：'+rate(plan['supporter_slot_probability'])+'</p></td>'
@@ -59,8 +58,8 @@ def instructions(result):
         if not plan['available']:
             lines += ['目前無法照做：'+plan['reason'],'']
             continue
-        orders=[report for report in plan.get('orders',[]) if positive(report)]
-        if plan['title']=='莉莉艾／月光循環：兩種順序與四分支' and len(orders)==1:
+        orders=visible_orders(plan)
+        if len(orders)==1:
             lines.append(flow_text(orders[0].get('branches',{})))
         else:
             lines.append(order_steps(plan) if result['effects'] else '不執行其他操作，檢查目前持有或本回合已使用紀錄。')
@@ -89,4 +88,4 @@ def details(result):
             lines.extend('  '+step['text'] for step in example['steps'])
             lines.extend(f'  {g["names"]}：持有 {g["held"]} 張，已用 {g.get("used",0)} 張，去重達成 {g.get("achieved",g["held"])}/{g["required"]} 張' for g in example['goals'])
         lines.append('')
-    return display_name('\n'.join(lines))
+    return simple_action_text(display_name('\n'.join(lines)))

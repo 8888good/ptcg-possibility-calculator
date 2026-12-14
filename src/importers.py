@@ -4,7 +4,7 @@ import io
 import json
 from .models import Card, Deck, GameState
 
-FIELDS = ['card_id', 'name', 'quantity', 'mark', 'kind', 'set_id', 'number', 'source', 'ace_spec', 'basic_energy_type', 'effect_text', 'data_origin', 'retrieved_at', 'subtype', 'image_url']
+FIELDS = ['card_id', 'name', 'quantity', 'mark', 'kind', 'set_id', 'number', 'source', 'ace_spec', 'basic_energy_type', 'effect_text', 'data_origin', 'retrieved_at', 'subtype', 'image_url','profile_json']
 
 
 def parse_rows(rows, name='匯入牌組'):
@@ -66,5 +66,5 @@ def export_csv(deck):
         writer.writerow(dict(card_id=cid, name=c.name, quantity=deck.counts[cid], mark=c.mark, kind=c.kind,
                              set_id=c.set_id, number=c.number, source=c.source, ace_spec=c.ace_spec,
                              basic_energy_type=c.basic_energy_type, effect_text=c.effect_text, data_origin=c.data_origin,
-                             retrieved_at=c.retrieved_at, subtype=c.subtype, image_url=c.image_url))
+                             retrieved_at=c.retrieved_at, subtype=c.subtype, image_url=c.image_url,profile_json=c.profile_json))
     return out.getvalue()

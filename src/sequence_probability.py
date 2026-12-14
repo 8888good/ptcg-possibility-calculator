@@ -63,8 +63,9 @@ def route_base(ident,title):
 def finalize(route,state,target,t,probability,resources,final_hand_size,final_deck_size):
     allowed,reason = supporter_slot(state,t)
     keys={effect_key(state.deck.cards[cid]) for cid in target.ids}
-    verified = keys<={'lillie','boss'}
-    can_play = allowed and ('lillie' not in keys or final_deck_size>0 or final_hand_size>1)
+    verified = keys<={'lillie','boss','auto_draw','auto_shuffle_draw'}
+    can_play = allowed and (not(keys & {'lillie','auto_shuffle_draw'}) or final_deck_size>0 or final_hand_size>1)
+    if 'auto_draw' in keys and not final_deck_size:can_play=False
     if not verified:
         note = reason+'；卡文與對手場面條件仍須另外確認。'
     elif can_play:
@@ -127,7 +128,7 @@ def explicit_routes(state,target,context=None,cancel=None):
                     resources += weight
                     if key_count-rk>=1 and need<=1: success += weight
             first.update(card_id=ball,cost=cost,resource_ids=cats,slot=slot,
-                         instructions=[f'使用高級球，另外棄掉：{card_names(state,cost)}。',
+                         instructions=['使用高級球，另棄2張非關鍵卡。',
                                        '從牌庫找1張喵喵ex，重洗牌庫；若沒有，這條路線失敗，代價仍保留。',
                                        f'將喵喵ex 放到{BOARD_SLOTS[slot]}，立即使用殺手鐧捕捉。',
                                        f'從牌庫取得1張「{key_label}」，重洗並將支援者留在手上；不再追加其他效果。'])

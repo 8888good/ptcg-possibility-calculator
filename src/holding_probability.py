@@ -19,7 +19,7 @@ COMMON_INSTRUCTIONS = [
     '每次操作後檢查手牌：目標已全部符合（或任一符合，依左側設定）就停止，保留手牌。',
     '未達成時重新評估目前合法的回收、檢索、特性、補場與支援者操作；依目標缺口與可用元件評分選擇，沒有固定卡牌順序。',
     '回收或檢索優先取得缺少的目標，其次取得可用的抽牌／檢索元件；沒有合適目標就跳過。',
-    '高級球須另外棄兩張，優先丟與目標、檢索及抽牌無關的卡；月光循環須棄一張基本鬥能量。代價不足就跳過。',
+    '高級球須另棄2張非關鍵卡，不棄任何目標條件中的卡；月光循環須棄一張基本鬥能量。代價不足就跳過。',
     '每次操作後重新判斷；已實際使用的目標保留成功紀錄，未使用的目標若被棄掉或洗回，必須重新取得。',
 ]
 
@@ -50,7 +50,7 @@ def meow_source(state, context):
 def supporter_preferences(state, policy):
     critical = sorted({cid for t in policy.targets for cid in t.ids if state.deck.cards[cid].subtype == '支援者卡'},
                       key=lambda cid:(-policy.missing_value(state,cid),cid))
-    draw = sorted(cid for cid in state.deck.cards if policy.effects[cid] == 'lillie' and cid not in critical)
+    draw = sorted(cid for cid in state.deck.cards if policy.effects[cid] in {'lillie','auto_draw','auto_shuffle_draw'} and state.deck.cards[cid].subtype=='支援者卡' and cid not in critical)
     return critical+draw
 
 
@@ -105,20 +105,25 @@ def analyze_holding(state, targets, mode='AND', cancel=None, samples=1000,
         validate_search_catalogue(state,'meow_catch')
     except ValueError as exc:
         source, reason = None,str(exc)
-    can_search_meow=(not t.get('abilities_used',{}).get('killer') and bool(policy.allowed['meow_catch'])
+    # This is a whole-turn strategy, including draw/setup before acquiring Meow.
+    # Only rule-level impossibility may prune it; no initial Ultra Ball is needed.
+    recoverable=any(q and policy.effects[cid]=='stretcher' for cid,q in
+                    (Counter(state.zones['hand'])+Counter(state.pool())).items())
+    future_meow=(not t.get('abilities_used',{}).get('killer') and bool(policy.allowed['meow_catch'])
         and any(not top_pokemon(state,f'bench{i}') for i in range(1,6))
-        and any(q and policy.effects[cid]=='ultra_ball' for cid,q in state.zones['hand'].items())
-        and sum(state.zones['hand'].values())>=3
-        and any(policy.abilities[cid]=='meow_catch' and not blocked(state,cid) and state.pool().get(cid,0) for cid in state.deck.cards))
+        and any(policy.abilities[cid]=='meow_catch' and not blocked(state,cid)
+                and (state.pool().get(cid,0) or (recoverable and state.zones['discard'].get(cid,0)))
+                for cid in state.deck.cards))
     find = ' → '.join(dict.fromkeys(state.deck.cards[cid].name for cid in preferences)) or '沒有已確認可檢索的關鍵或抽牌支援者'
     no = {'id':'without_meow','title':'不使用喵喵ex 檢索','instructions':['本做法完全不使用喵喵ex 的殺手鐧捕捉。',*COMMON_INSTRUCTIONS]}
-    entry = '可從手牌放置喵喵ex，或先用高級球取得；放入備戰區後須立即使用特性。'
+    entry = '可先補齊條件抽牌或回收，再從手牌放置喵喵ex，或用高級球取得；放入備戰區後須立即使用特性。'
     yes = {'id':'with_meow','title':'使用喵喵ex 檢索支援者的策略','entry':entry,'search_order':find,'instructions':[
         entry,
         '檢索優先順序：'+find+'。依序找第一張仍在牌庫的卡；都沒有則不拿牌並重洗。',
         '兩種順序各自模擬；成功亦要求實際用到喵喵。若先用支援者後未能讓喵喵發動，該次算本策略失敗，不混作未用喵喵的成功。',*COMMON_INSTRUCTIONS]}
     for plan in (no,yes):
-        plan.update(available=plan is no or source is not None or can_search_meow,reason='' if plan is no else reason,
+        available=plan is no or source is not None or future_meow
+        plan.update(available=available,reason='' if available else reason,
                     successes=0,denominator=samples,meow_uses=0,limited_trials=0,examples=[],action_counts={})
     plans = [no,yes]
     supporter_goals = any(all(category(state.deck.cards[cid])=='支援者' for cid in target.ids) for target in targets)

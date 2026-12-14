@@ -14,6 +14,7 @@ from .training import effect_key, eligible_targets, apply_effect, finish_ultra_s
 from .advanced_effects import (ability_key, top_pokemon, field_slots, blocked, profile, tower,
                                validate_search_catalogue, play_hand_to_slot, use_ability)
 from .achievement import RouteCollector, action_step, draw_step, successful_route
+from .auto_support import template
 
 POLICY_VERSION = 'public-greedy-1'
 
@@ -105,6 +106,9 @@ class Policy:
         if self.allow_meow and self.abilities[cid] == 'meow_catch' and free and not t.get('abilities_used', {}).get('killer') and not blocked(state, cid):
             score += 30
         key = self.effects[cid]
+        spec=template(card)
+        if key in {'auto_draw','auto_shuffle_draw'} and (not spec['supporter'] or
+                (not t['supporter_used'] and not(t['turn']==1 and t['first_player']))):score+=20
         if key == 'lillie' and not t['supporter_used'] and not (t['turn'] == 1 and t['first_player']):
             score += 20
         if key in {'ultra_ball', 'pokepad', 'gong', 'stretcher'}:
@@ -178,15 +182,11 @@ class Policy:
                         remaining = Counter(hand)
                         remaining[cid] -= 1
                         for _ in range(2):
-                            choices = [k for k, q in remaining.items() if q]
+                            choices = [k for k, q in remaining.items() if q and not any(k in target.ids for target in self.targets)]
                             if not choices:
                                 break
-                            # Preserve targets up to their required count; excess
-                            # copies can pay costs without losing that progress.
-                            def loss(k):
-                                needed = any(k in target.ids and sum(remaining.get(x, 0) for x in target.ids) <= target.count for target in self.targets)
-                                return (1000 if needed else 0) + self.value(state, k)
-                            selected = min(sorted(choices), key=loss)
+                            # All goal cards are protected, including extra copies.
+                            selected = min(sorted(choices),key=lambda k:self.value(state,k))
                             cost[selected] += 1
                             remaining[selected] -= 1
                         if sum(cost.values()) != 2:
@@ -202,6 +202,11 @@ class Policy:
                 best = self.best(state, candidates)
                 if best and self.value(state, best) > 0:
                     options.append((90 + min(30, self.value(state, best)/10), ('recover', cid, best)))
+            elif key in {'auto_draw','auto_shuffle_draw'}:
+                spec=template(card)
+                legal=not spec['supporter'] or (not t['supporter_used'] and not(t['turn']==1 and t['first_player']))
+                can_draw=bool(state.deck_size() or (key=='auto_shuffle_draw' and sum(hand.values())>1))
+                if legal and can_draw:options.append((20+spec['count'],('supporter' if spec['supporter'] else 'item_draw',cid,None)))
             elif key == 'lillie' and not t['supporter_used'] and not (t['turn'] == 1 and t['first_player']) and (state.deck_size() or sum(hand.values()) > 1):
                 options.append((20, ('supporter', cid, None)))
             elif key=='boss' and any(cid in target.ids for target in self.targets) and not t['supporter_used'] and not (t['turn']==1 and t['first_player']) and t.get('opponent_bench_available',True):
@@ -225,6 +230,17 @@ class Policy:
                 raise InterruptedError('分析已取消。')
             action = self.action(state)
             if goal(state):
+                from .goal_progress import use_alone_finishes
+                automatic=next((cid for cid,q in state.zones['hand'].items() if q and
+                    self.effects[cid] in {'auto_draw','auto_shuffle_draw'} and use_alone_finishes(state,cid,self.targets,self.mode)
+                    and (not template(state.deck.cards[cid])['supporter'] or
+                         (not state.training['supporter_used'] and not(state.training['turn']==1 and state.training['first_player'])))
+                    and (state.deck_size() or (self.effects[cid]=='auto_shuffle_draw' and sum(state.zones['hand'].values())>1))),None)
+                if automatic:
+                    before=state;spec=template(state.deck.cards[automatic])
+                    state=apply_effect(state,automatic)
+                    if trace is not None:trace.append(action_step(before,state,('supporter' if spec['supporter'] else 'item_draw',automatic,None),phase))
+                    continue
                 # Boss can be played without washing away another held goal.
                 # Resolve that actual use instead of merely reporting it held.
                 boss=next((cid for cid,q in state.zones['hand'].items() if q and self.effects[cid]=='boss' and any(cid in target.ids for target in self.targets)),None)

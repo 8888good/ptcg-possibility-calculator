@@ -1,8 +1,14 @@
 """Explain observable decision branches, including unsuccessful trials."""
 from collections import Counter
+import re
 from .achievement import card_rows, names
 from .advanced_effects import top_pokemon
 from .models import BOARD_SLOTS
+
+
+def simple_action_text(text):
+    return re.sub(r'另外棄掉(?:：| )[^；。\n]*([；。])',
+                  lambda match:'另棄2張非關鍵卡'+match[1],text)
 
 
 def visible_condition(state):
@@ -23,6 +29,7 @@ def explain_action(state, action):
         'search':'依目前缺少的目標與可用元件選擇檢索；先支付代價，再查看牌庫，找不到時也不退還代價。',
         'recover':'棄牌堆已有可補足目標或建立後續操作的卡，支付物品後回收。',
         'supporter':'目標仍未補足，且支援者次數允許；使用洗手抽牌，依新手牌重新判斷。',
+        'item_draw':'使用已辨識的物品抽牌模板，依新手牌重新選擇下一步。',
         'goal_supporter':'已取得目標支援者且使用次數可用；實際使用後保留成功紀錄。',
     }[kind]
 
@@ -35,7 +42,7 @@ def describe_next(state, action):
         cid = top_pokemon(state,source)
         cost = f'，棄掉1張{state.deck.cards[argument].name}' if argument else ''
         return f'發動{BOARD_SLOTS[source]}的{state.deck.cards[cid].name}特性{cost}。'
-    cost = f'，另棄{names(card_rows(state,argument))}' if kind=='search' and argument else ''
+    cost = '，另棄2張非關鍵卡' if kind=='search' and argument else ''
     target = f'，回收{state.deck.cards[argument].name}' if kind=='recover' else ''
     return f'使用{state.deck.cards[source].name}{cost}{target}。'
 
@@ -101,7 +108,7 @@ def branch_text(report):
 
 def compact_action(step):
     """Keep the action and paid costs; omit random redraw inventories."""
-    text=step['text'].removeprefix('本回合：')
+    text=simple_action_text(step['text'].removeprefix('本回合：'))
     for separator in ('，本次抽到','；本次抽到'):
         text=text.split(separator)[0]
     text=text.rstrip('。')+'。'
@@ -116,8 +123,9 @@ def flow_text(report):
     """Narrate actual continuous paths, sharing their common opening."""
     merged={}
     for route in report.get('routes',[]):
-        key=tuple((step['text'],step['gate']) for step in route['steps'])
-        item=merged.setdefault(key,dict(steps=route['steps'],statuses=set()))
+        normalized=[{**step,'text':simple_action_text(step['text'])} for step in route['steps']]
+        key=tuple((step['text'],step['gate']) for step in normalized)
+        item=merged.setdefault(key,dict(steps=normalized,statuses=set()))
         item['statuses'].add(route['success'])
     routes=list(merged.values())
     if not routes: return '目前沒有可接續的操作。'
@@ -125,17 +133,29 @@ def flow_text(report):
     for group in zip(*(r['steps'] for r in routes)):
         if all(step==group[0] for step in group): prefix.append(group[0])
         else: break
+    outcome_gates=None
+    offset=len(prefix)
+    heads=[];outcomes=[]
+    for route in routes:
+        rest=route['steps'][offset:]
+        if not rest or '從牌庫檢索 ' not in rest[0]['text']:break
+        head,outcome=rest[0]['text'].split('從牌庫檢索 ',1)
+        heads.append((head,rest[0]['gate']));outcomes.append(outcome.rstrip('。'))
+    if len(heads)==len(routes) and heads and len(set(heads))==1 and len(set(outcomes))>1:
+        prefix.append(dict(text=heads[0][0]+'查看牌庫並選擇檢索目標。',gate=heads[0][1]))
+        outcome_gates=['若這次檢索'+('未取得卡牌' if outcome=='無' else '取得'+outcome) for outcome in outcomes]
     lines=[]
     for i,step in enumerate(prefix,1):
         lines.append(f'{i}. '+('先' if i==1 else '接著')+step['text'])
     endings=[]
-    for route in routes:
+    for route_index,route in enumerate(routes):
         rest=route['steps'][len(prefix):]
         endings_text=[]
         if True in route['statuses']: endings_text.append('若目標已持有或成功使用，就完成本次目標。')
-        if False in route['statuses']: endings_text.append('若完成後目標尚未補足，或未完成本路線要求，這條後續在此結束。')
+        if False in route['statuses']: endings_text.append('未達成目標的情況，這條後續在此結束。' if True in route['statuses'] else '這條後續未達成目標。')
         end='\n  '.join(endings_text)
-        if not rest:
+        if outcome_gates is not None:gate=outcome_gates[route_index]
+        elif not rest:
             gate='完成上述操作後' if prefix else '若目前沒有其他可接續的操作'
         else: gate=rest[0]['gate']
         endings.append((gate,rest,end))

@@ -84,7 +84,7 @@ def setup_plan(state,policy,observed=False,cancel=None):
             if effect=='ultra_ball':
                 remaining=hand.copy();remaining[cid]-=1
                 # Preserve a held Lillie for the second stage of Moon-first.
-                eligible=[k for k,q in remaining.items() if q and (t.get('supporter_used') or policy.effects[k]!='lillie') and not policy.missing_value(state,k)]
+                eligible=[k for k,q in remaining.items() if q and (t.get('supporter_used') or policy.effects[k]!='lillie') and not any(k in target.ids for target in policy.targets)]
                 costs=[]
                 for a,b in combinations_with_replacement(sorted(eligible),2):
                     cost=Counter([a,b])

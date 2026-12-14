@@ -3,6 +3,7 @@ from html import escape
 from .result_presentation import percent
 from .models import BOARD_SLOTS
 from .result_visibility import positive,rate,EMPTY
+from .adaptive_presentation import simple_action_text
 
 
 def summary(result):
@@ -52,4 +53,4 @@ def text(result):
             if route['playable_probability']:
                 lines.append(f'上手且本回合可使用：{route["playable_probability"]:.6%}')
             lines.append('')
-    return '\n'.join(lines)
+    return simple_action_text('\n'.join(lines))

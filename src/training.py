@@ -24,7 +24,10 @@ def effect_key(card):
         if card.kind == 'trainer' and card.name == name and ''.join(card.effect_text.split()) == ''.join(text.split()):
             return key
     from .advanced_effects import extra_effect_key
-    return extra_effect_key(card)
+    known=extra_effect_key(card)
+    if known:return known
+    from .auto_support import auto_key
+    return auto_key(card)
 
 
 def pokemon(card):
@@ -196,6 +199,9 @@ def apply_effect(state, cid, discard=None, target=None, defer_search=False):
         raise ValueError('此卡不在手牌。')
     if state.training['turn'] == 0:
         raise ValueError('請先配置戰鬥場並按「開始回合」，準備階段不能使用訓練家卡。')
+    if key in {'auto_draw','auto_shuffle_draw'}:
+        from .auto_support import apply_draw_template
+        return apply_draw_template(state,cid)
     if key not in EFFECTS and key!='boss':
         from .advanced_effects import apply_extra_effect
         return apply_extra_effect(state, cid, target, defer_search)

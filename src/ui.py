@@ -1,4 +1,5 @@
 import json
+import copy
 import threading
 import os
 from dataclasses import asdict
@@ -10,6 +11,7 @@ from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, 
     QLineEdit, QTextEdit, QFileDialog, QMessageBox, QDialog, QFormLayout, QDialogButtonBox,
     QListWidget, QListWidgetItem, QAbstractItemView, QCheckBox, QInputDialog, QHeaderView, QGroupBox)
 from .models import Card, Deck, GameState, ZONES, BASIC_ENERGIES
+from .auto_support import support_rows,summary_text,support_html
 from .importers import import_text, export_csv
 from .probability import Target
 from .acquisition_probability import analyze_acquisition
@@ -80,7 +82,7 @@ class CardDialog(QDialog):
         form = QFormLayout(self)
         self.fields = {}
         for key, label in [('card_id', '唯一版本 ID'), ('name', '繁體中文卡名'), ('set_id', '系列'),
-                           ('number', '卡牌編號'), ('source', '官方資料來源網址'), ('effect_text', '效果文字（僅保存）')]:
+                           ('number', '卡牌編號'), ('source', '官方資料來源網址'), ('effect_text', '完整效果文字（自動辨識）')]:
             widget = QLineEdit(getattr(card, key, '') if card else '')
             form.addRow(label, widget)
             self.fields[key] = widget
@@ -285,6 +287,11 @@ class MainWindow(QMainWindow):
         network.addWidget(self.website_input, 1)
         network.addWidget(button('從官方網站匯入', self.import_from_website, True))
         settings_layout.addLayout(network)
+        support_row=QHBoxLayout()
+        self.support_summary=QLabel();self.support_summary.setWordWrap(True)
+        support_row.addWidget(self.support_summary,1)
+        support_row.addWidget(button('自動辨識結果',self.show_support_report))
+        settings_layout.addLayout(support_row)
         row = QHBoxLayout()
         row.addWidget(QLabel('牌組名稱'))
         self.deck_name = QLineEdit()
@@ -314,7 +321,7 @@ class MainWindow(QMainWindow):
             row.addWidget(button(text, fn))
         row.addStretch()
         management_layout.addLayout(row)
-        hint = QLabel('直接修改區域欄位張數；未知池 = 牌庫 + 未知獎賞。場上欄須包含附加能量、道具及進化堆疊。\n已支援的卡牌與特性標為可操作；其他效果不會自動套用。手動改牌庫／獎賞會結束固定牌庫測試。')
+        hint = QLabel('直接修改區域欄位張數；未知池 = 牌庫 + 未知獎賞。場上欄須包含附加能量、道具及進化堆疊。\n匯入時依完整卡文自動辨識；點「自動辨識結果」查看已支援、部分支援與未支援項目。手動改牌庫／獎賞會結束固定牌庫測試。')
         hint.setWordWrap(True)
         hint.setObjectName('sub')
         management_layout.addWidget(hint)
@@ -466,16 +473,19 @@ class MainWindow(QMainWindow):
         self.ids = list(self.state.deck.cards)
         self.table.setRowCount(len(self.ids))
         pool = self.state.pool()
+        audit={row['card_id']:row for row in support_rows(self.state)}
+        self.support_summary.setText(summary_text(self.state))
         for row, cid in enumerate(self.ids):
             c = self.state.deck.cards[cid]
             vals = [f'{c.name}\n{cid}', c.mark or '手動能量', self.state.deck.counts[cid],
-                    *[self.state.zones[z].get(cid, 0) for z in ZONES], pool[cid], '可操作' if effect_key(c) or ability_key(c) or tower(c) else '未支援',
+                    *[self.state.zones[z].get(cid, 0) for z in ZONES], pool[cid], audit[cid]['status'],
                     {'user_provided': '使用者提供', 'official_page': '官方頁面', 'normalized_energy': '能量種類'}[c.data_origin]]
             for col, v in enumerate(vals):
                 item = QTableWidgetItem(str(v))
                 if not 3 <= col <= 7:
                     item.setFlags(item.flags() & ~Qt.ItemFlag.ItemIsEditable)
                 item.setToolTip(f'{c.source}\n{c.retrieved_at}\n{c.effect_text}' if c.source else '未提供官方來源；尚未核驗')
+                if col==9:item.setToolTip(audit[cid]['reason'])
                 self.table.setItem(row, col, item)
         for row in range(len(self.ids)):
             self.table.setRowHeight(row, 58)
@@ -513,6 +523,12 @@ class MainWindow(QMainWindow):
 
     def add_card(self):
         self.card_dialog()
+
+    def show_support_report(self):
+        dialog=QDialog(self);dialog.setWindowTitle('匯入自動辨識結果');dialog.resize(880,580)
+        layout=QVBoxLayout(dialog);view=QTextEdit();view.setReadOnly(True);view.setHtml(support_html(self.state));layout.addWidget(view)
+        close=QDialogButtonBox(QDialogButtonBox.StandardButton.Close);close.rejected.connect(dialog.reject);layout.addWidget(close)
+        dialog.exec()
 
     def edit_card(self):
         try:
@@ -891,9 +907,16 @@ class MainWindow(QMainWindow):
             context = {'turn': self.context_turn.value(), 'first_player': self.context_first.currentIndex() == 1,
                        'supporter_used': self.context_supporter.isChecked(),
                        'abilities_used': {'moon_cycle': self.context_moon.isChecked(), 'killer': self.context_killer.isChecked()}}
+            effective_context = context
+            if self.state.training is not None:
+                effective_context={key:self.state.training.get(key,{} if key=='abilities_used' else False)
+                                   for key in ('turn','first_player','supporter_used','abilities_used')}
+                context=None
             self.worker = Worker(self.state.clone(), list(self.targets), 0, 0, self.mode.currentData(),
                                  effects=self.analysis_model.currentIndex() == 0, samples=self.samples.value(), context=context)
             self.analysis_context_snapshot = context
+            self.analysis_effective_context_snapshot = copy.deepcopy(effective_context)
+            self.analysis_context_source_snapshot = 'training' if self.state.training is not None else 'manual'
             self.thread = QThread(self)
             self.worker.moveToThread(self.thread)
             self.thread.started.connect(self.worker.run)
@@ -923,6 +946,8 @@ class MainWindow(QMainWindow):
         self.report = {'app_version':APP_VERSION, 'rules_version':'mvp-basic-validation-1',
                        'state':self.snapshot, 'targets':self.target_snapshot, 'result':result,
                        'manual_context':getattr(self,'analysis_context_snapshot',None),
+                       'effective_context':getattr(self,'analysis_effective_context_snapshot',None),
+                       'context_source':getattr(self,'analysis_context_source_snapshot',None),
                        'effect_support':result['method'], 'official_data_verified':all(
                            c.data_origin in {'official_page','normalized_energy'} for c in self.state.deck.cards.values())}
         self.results.setHtml(holding_summary(self.state,self.targets,result))

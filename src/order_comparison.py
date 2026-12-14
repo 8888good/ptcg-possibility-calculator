@@ -1,5 +1,7 @@
 """Paired rollouts compare two declared, public-information ordering policies."""
 from math import sqrt
+from hashlib import sha256
+import json
 from .effect_probability import reached,wilson
 from .goal_progress import fulfilled,used_fulfilled,target_counts
 from .card_access import supporter_slot
@@ -12,13 +14,17 @@ ORDERS=(('ability_first','特性優先，再使用支援者'),('supporter_first'
 def stats(order,title):
     return dict(order=order,title=title,successes=0,denominator=0,held_successes=0,used_successes=0,
                 slot_successes=0,usable_successes=0,supporter_blockers={},meow_uses=0,limited_trials=0,
-                examples=[],_branches=Branches())
+                examples=[],_branches=Branches(),_execution_hash=sha256())
 
 
 def record(report,before,world,trace,cap,targets,mode,require_meow=False):
     gate=not require_meow or world.training.get('abilities_used',{}).get('killer',False)
     success=fulfilled(world,targets,mode) and gate
     held=reached(world,targets,mode) and gate;used=used_fulfilled(world,targets,mode) and gate
+    keys=('kind','card_id','slot','destination','cost','gained','drawn','returned_hand_count')
+    actual=[{key:step[key] for key in keys if key in step} for step in trace]
+    payload=[actual,world.zones['hand'],bool(success),bool(held),bool(used)]
+    report['_execution_hash'].update((json.dumps(payload,sort_keys=True,separators=(',',':'))+'\n').encode('utf-8'))
     allowed,reason=supporter_slot(world)
     report['denominator']+=1;report['successes']+=success
     report['held_successes']+=held;report['used_successes']+=used
@@ -43,6 +49,7 @@ def record(report,before,world,trace,cap,targets,mode,require_meow=False):
 
 def finish(orders,deltas):
     for report in orders:
+        report['execution_fingerprint']=report.pop('_execution_hash').hexdigest()
         n=report['denominator']
         report['branches']=report.pop('_branches').report()
         report['probability']=report['successes']/n if n else None

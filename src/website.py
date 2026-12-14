@@ -12,10 +12,19 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler
 import json
 import re
 import threading
+import hashlib
 from .models import Card, Deck, GameState, MARKS
 
 BASE = 'https://asia.pokemon-card.com'
 CODE = re.compile(r'[A-Za-z0-9]{6}-[A-Za-z0-9]{6}-[A-Za-z0-9]{6}')
+ENERGY_SYMBOLS=dict(zip(('Grass','Fire','Water','Lightning','Psychic','Fighting','Darkness','Metal'),'草火水雷超鬥惡鋼'))
+
+
+def basic_energy_name_type(value):
+    text=''.join(value.split())
+    match=re.fullmatch(r'基本(?:([草火水雷超鬥惡鋼])|【([草火水雷超鬥惡鋼])】|〖([草火水雷超鬥惡鋼])〗|\[圖示:([A-Za-z]+)\])能量',text)
+    if not match:return None
+    return next((group for group in match.groups()[:3] if group),None) or ENERGY_SYMBOLS.get(match[4])
 
 
 def deck_url(value):
@@ -120,7 +129,7 @@ class DetailParser(HTMLParser):
     def handle_starttag(self, tag, attrs):
         node = Node(tag, attrs)
         self.stack[-1].children.append(node)
-        if tag == 'img' and '/energy/' in node.attrs.get('src', ''):
+        if tag == 'img' and '/energy/' in (node.attrs.get('src') or ''):
             node.children.append('[圖示:' + Path(urlsplit(node.attrs['src']).path).stem + ']')
         if tag not in self.VOID:
             self.stack.append(node)
@@ -144,6 +153,43 @@ def clean(value):
     return re.sub(r'\s+', ' ', value).strip()
 
 
+def parse_pokemon_profile(root,card,stage):
+    info=root.nodes('p','mainInfomation')
+    images=info[0].nodes('img') if len(info)==1 else []
+    types=[Path(urlsplit(image.attrs.get('src','')).path).stem for image in images]
+    if len(types)!=1 or types[0] not in {'Grass','Fire','Water','Lightning','Psychic','Fighting','Darkness','Metal','Dragon','Colorless'}:return ''
+    if stage not in {'基礎','1階進化','2階進化'}:return ''
+    previous=''
+    lists=root.nodes('ul','evolutionStep')
+    level='first' if stage=='1階進化' else 'second' if stage=='2階進化' else None
+    candidates=set()
+    if level:
+        for group in lists:
+            if level not in group.attrs.get('class','').split():continue
+            for child in group.children:
+                if isinstance(child,Node) and child.tag=='li' and 'step' in child.attrs.get('class','').split():
+                    links=child.nodes('a')
+                    if links:candidates.add(clean(links[0].text()))
+        if len(candidates)==1:previous=next(iter(candidates))
+    return json.dumps(dict(name=card.name,source=card.source,type=types[0],stage=stage,evolves_from=previous,
+        has_rule_box=None,effect_hash=hashlib.sha256(''.join(card.effect_text.split()).encode()).hexdigest()),ensure_ascii=False)
+
+
+def check_pokemon_rulebox(card,card_id,fetch):
+    # Verify exact printing against every current official Rule Box category.
+    categories={'6','7','8','102','103','107'}
+    params=[('keyword',card.name),('cardType','1'),('regulation','all')]+[('spPokemon[]',key) for key in sorted(categories)]
+    parser=DetailParser();parser.feed(fetch(BASE+'/tw/card-search/list/?'+urlencode(params)))
+    options=[node for node in parser.root.nodes('input') if node.attrs.get('name')=='spPokemon[]']
+    if {node.attrs.get('value') for node in options}!=categories:return None
+    if not all('checked' in node.attrs for node in options):return None
+    totals={clean(node.text()) for node in parser.root.nodes('p','resultNumber')}
+    if len(totals)!=1 or not next(iter(totals)).isdecimal():return None
+    if totals=={'0'}:return False
+    if any(node.attrs.get('href')==f'/tw/card-search/detail/{card_id}/' for node in parser.root.nodes('a')):return True
+    return None  # Pagination or changed markup must not become a negative guess.
+
+
 def parse_card_page(html, card_id, expected_name):
     parser = DetailParser()
     parser.feed(html)
@@ -155,25 +201,26 @@ def parse_card_page(html, card_id, expected_name):
     markers = header.nodes(cls='evolveMarker')
     stage = clean(markers[0].text()) if markers else ''
     name = clean(''.join(c if isinstance(c, str) else c.text() if 'evolveMarker' not in c.attrs.get('class', '').split() else '' for c in header.children))
-    if name != expected_name.strip():
-        raise ValueError(f'版本 {card_id} 卡名不一致：牌組為 {expected_name}，官方詳情為 {name}。')
     details = root.nodes('section', 'cardInformationColumn')
     expansions = root.nodes('section', 'expansionColumn')
     if len(details) != 1 or len(expansions) != 1:
         raise ValueError(f'{name}：卡牌詳情格式已變更。')
     types = [clean(n.text()) for n in details[0].nodes('h3', 'commonHeader')]
     subtype = next((t for t in types if t in {'基本能量卡','特殊能量卡','支援者卡','物品卡','競技場卡','寶可夢道具'}), '')
+    energy_alias=(subtype=='基本能量卡' and basic_energy_name_type(name) is not None and
+                  basic_energy_name_type(name)==basic_energy_name_type(expected_name))
+    if name != expected_name.strip() and not energy_alias:
+        raise ValueError(f'版本 {card_id} 卡名不一致：牌組為 {expected_name}，官方詳情為 {name}。')
     effects = '\n'.join(clean(n.text()) for n in details[0].nodes('p', 'skillEffect'))
     stamp = datetime.now(timezone.utc).isoformat()
     source = f'{BASE}/tw/card-search/detail/{card_id}/'
     if subtype == '基本能量卡':
         # Keep energy type/count only; do not import this printing's old mark,
         # set, collector number or art into the H/I/J printing catalogue.
-        energy = re.fullmatch(r'基本([草火水雷超鬥惡鋼])能量', name)
-        if not energy:
+        kind=basic_energy_name_type(name)
+        if not kind:
             raise ValueError(f'{name}：基本能量種類無法確認。')
-        kind = energy.group(1)
-        return Card(f'basic-energy:{kind}', name, kind='basic_energy', basic_energy_type=kind,
+        return Card(f'basic-energy:{kind}', f'基本{kind}能量', kind='basic_energy', basic_energy_type=kind,
                     source=source, data_origin='normalized_energy', retrieved_at=stamp, subtype=subtype)
     marks = expansions[0].nodes('span', 'alpha')
     mark = clean(marks[0].text()) if len(marks) == 1 else ''
@@ -197,6 +244,7 @@ def parse_card_page(html, card_id, expected_name):
     card = Card(f'TW-{card_id}', name, mark, kind, set_id, clean(numbers[0].text()) if numbers else '',
                 source, effects, False, data_origin='official_page', retrieved_at=stamp,
                 subtype=subtype, image_url=image_url)
+    if kind in {'basic_pokemon','pokemon'}:card=replace(card,profile_json=parse_pokemon_profile(root,card,stage))
     card.validate()
     return card
 
@@ -236,7 +284,7 @@ def import_website(value, cache_dir=None, cancel=None, progress=None, fetch=fetc
         if event.is_set():
             raise InterruptedError('匯入已取消。')
         cid, name = row['cardId'], row['cardName']
-        cache_file = cache / f'{cid}-v2.json' if cache else None
+        cache_file = cache / f'{cid}-v3.json' if cache else None
         if progress:
             progress(f'官方卡牌核對 {i}/{len(rows)}：{name}')
         try:
@@ -245,7 +293,9 @@ def import_website(value, cache_dir=None, cancel=None, progress=None, fetch=fetc
                 try:
                     cached = Card(**json.loads(cache_file.read_text(encoding='utf-8')))
                     age = datetime.now(timezone.utc) - datetime.fromisoformat(cached.retrieved_at)
-                    if timedelta(0) <= age <= timedelta(days=7) and cached.name == name and cached.source == f'{BASE}/tw/card-search/detail/{cid}/':
+                    same_name=(cached.name==name or (cached.kind=='basic_energy' and
+                        basic_energy_name_type(name)==cached.basic_energy_type))
+                    if timedelta(0) <= age <= timedelta(days=7) and same_name and cached.source == f'{BASE}/tw/card-search/detail/{cid}/':
                         cached.validate()
                         card = cached
                 except (ValueError, TypeError, KeyError):
@@ -256,6 +306,12 @@ def import_website(value, cache_dir=None, cancel=None, progress=None, fetch=fetc
                 if event.is_set():
                     raise InterruptedError('匯入已取消。')
                 card = replace(card, ace_spec=check_ace_spec(card, cid, fetch))
+                if card.profile_json:
+                    metadata=json.loads(card.profile_json)
+                    try:metadata['has_rule_box']=check_pokemon_rulebox(card,cid,fetch)
+                    except (ValueError,OSError):metadata['has_rule_box']=None
+                    card=replace(card,profile_json=json.dumps(metadata,ensure_ascii=False))
+                    card.validate()
                 pending[cid] = card
                 if event.wait(.15):
                     raise InterruptedError('匯入已取消。')
@@ -268,12 +324,12 @@ def import_website(value, cache_dir=None, cancel=None, progress=None, fetch=fetc
     if errors:
         raise ValueError('整副牌組匯入取消，原牌局未變更：\n' + '\n'.join(errors))
     state = GameState(Deck('官方牌組 ' + parse_qs(urlsplit(url).query)['deckCode'][0], cards, counts), unknown_prizes=6,
-                      note='來源：' + url + '\n僅抓取此牌組所需版本；基本能量已轉為種類／張數資料。卡牌效果尚未實作。')
+                      note='來源：' + url + '\n僅抓取此牌組所需版本；基本能量已轉為種類／張數資料。效果依完整卡文自動辨識，未支援者另列。')
     state.validate()
     if event.is_set():
         raise InterruptedError('匯入已取消。')
     if cache:
         cache.mkdir(parents=True, exist_ok=True)
         for cid, card in pending.items():
-            (cache / f'{cid}-v2.json').write_text(json.dumps(asdict(card), ensure_ascii=False, indent=2), encoding='utf-8')
+            (cache / f'{cid}-v3.json').write_text(json.dumps(asdict(card), ensure_ascii=False, indent=2), encoding='utf-8')
     return state

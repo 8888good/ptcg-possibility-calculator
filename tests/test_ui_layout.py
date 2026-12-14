@@ -11,6 +11,24 @@ def make_window(tmp_path):
     return app,w
 
 
+def test_analysis_exports_actual_training_context_instead_of_hidden_manual_controls(tmp_path):
+    import time
+    app,w=make_window(tmp_path)
+    w.state.training['first_player']=True
+    w.state.training['turn']=1
+    w.context_first.setCurrentIndex(0)
+    add_condition(w,RIOLU)
+    w.samples.setValue(10)
+    w.start_analysis();deadline=time.monotonic()+30
+    while w.thread is not None and time.monotonic()<deadline:
+        app.processEvents();time.sleep(.01)
+    assert w.report and w.report['manual_context'] is None
+    assert w.report['context_source']=='training'
+    assert w.report['effective_context']['first_player'] is True
+    assert w.report['result']['initial_supporter_slot']['allowed'] is False
+    w.close();app.processEvents()
+
+
 def add_condition(w,cid):
     w.available.clearSelection()
     w.available.setCurrentRow(w.ids.index(cid))

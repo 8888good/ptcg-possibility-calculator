@@ -4,10 +4,47 @@ from .adaptive_presentation import flow_text
 from .result_visibility import positive,rate,EMPTY,display_name
 
 
-def table(method):
+def visible_orders(method):
     orders=[report for report in method.get('orders',[]) if positive(report)]
+    if len(orders)<2:return orders
+    # Equal percentages alone do not prove that the operations are the same.
+    # Merge only complete, identical operation trees and outcome counters.
+    def complete(report):
+        tree=report.get('branches',{})
+        return ('routes' in tree and not tree.get('omitted_routes') and not tree.get('omitted_nodes')
+                and not any(node.get('omitted_outcomes') for node in tree.get('nodes',[])))
+    keys=('successes','denominator','held_successes','used_successes','slot_successes',
+          'meow_uses','limited_trials','supporter_blockers','branches')
+    same_fingerprint=(bool(orders[0].get('execution_fingerprint')) and all(
+        report.get('execution_fingerprint')==orders[0]['execution_fingerprint'] for report in orders[1:]))
+    complete_match=not any(report.get('execution_fingerprint') for report in orders) and all(complete(report) for report in orders) and all(
+        all(report.get(key)==orders[0].get(key) for key in keys) for report in orders[1:])
+    if same_fingerprint or complete_match:
+        return [{**orders[0],'title':route_label(orders[0]),'merged_order':True}]
+    return orders
+
+
+def route_label(report):
+    routes=report.get('branches',{}).get('routes',[])
+    texts=[step['text'] for route in routes for step in route['steps']]
+    moon=any('月光循環' in text for text in texts)
+    meow=any('殺手鐧捕捉' in text for text in texts)
+    supporter=any('使用支援者' in text for text in texts)
+    if moon and not supporter:
+        prepared=any(any('從牌庫檢索' in step['text'] or '放入備戰' in step['text']
+                         for step in route['steps'][:next((i for i,s in enumerate(route['steps']) if '月光循環' in s['text']),0)])
+                     for route in routes)
+        title='補齊條件後使用月光循環' if prepared else '使用月光循環'
+        return title+'，再用喵喵ex檢索' if meow else title
+    if meow and not supporter:return '使用喵喵ex檢索'
+    return '依目前牌況操作' if texts else '保留目前手牌'
+
+
+def table(method):
+    orders=visible_orders(method)
     if not orders:return ''
-    parts=['<table width="100%" border="1" cellpadding="5" cellspacing="0"><tr bgcolor="#243b56"><td>順序</td><td>最後仍持有</td><td>本回合已使用</td></tr>']
+    label='做法' if len(orders)==1 else '順序'
+    parts=['<table width="100%" border="1" cellpadding="5" cellspacing="0"><tr bgcolor="#243b56"><td>'+label+'</td><td>最後仍持有</td><td>本回合已使用</td></tr>']
     for report in orders:
         parts.append('<tr><td>'+escape(report['title'])+'</td><td><b>'+rate(report['held_probability'])+'</b></td><td>'+rate(report['used_probability'])+'</td></tr>')
     parts.append('</table>')
@@ -48,5 +85,6 @@ def summary(result):
 
 
 def steps(method):
-    orders=method.get('orders',[])
+    orders=visible_orders(method)
+    if len(orders)==1:return flow_text(orders[0].get('branches',{}))
     return display_name('\n\n'.join(report['title']+'\n'+flow_text(report.get('branches',{})) for report in orders if positive(report)) if orders else flow_text(method.get('branches',{})))

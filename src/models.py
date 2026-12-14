@@ -33,6 +33,7 @@ class Card:
     retrieved_at: str = ""
     subtype: str = ""
     image_url: str = ""
+    profile_json: str = ""
 
     def __deepcopy__(self, memo):
         # All fields are immutable; simulation snapshots can share definitions.
@@ -55,9 +56,13 @@ class Card:
         elif self.mark not in MARKS:
             raise ValueError(f"{self.name}：僅接受 H、I、J 標記，此版本標記為 {self.mark or '未知'}。")
         if self.implementation_status != "unsupported":
-            raise ValueError("MVP 尚未實作卡牌效果，狀態必須為 unsupported。")
+            raise ValueError("implementation_status為相容欄位，請保留unsupported；實際支援狀態由卡文自動辨識。")
         if self.data_origin not in {'user_provided', 'official_page', 'normalized_energy'}:
             raise ValueError("未知卡牌資料來源類型。")
+        if not isinstance(self.profile_json,str):raise ValueError('寶可夢資料須為JSON文字。')
+        if self.profile_json:
+            from .auto_support import validated_profile
+            if validated_profile(self) is None:raise ValueError('自動寶可夢資料與卡牌內容不符。')
 
 
 def integer(value, label="張數"):

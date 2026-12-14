@@ -2,6 +2,7 @@
 from collections import Counter
 import hashlib
 import json
+from functools import lru_cache
 from .models import CONFIG_ROOT, BOARD_SLOTS
 from . import training as core
 
@@ -25,10 +26,13 @@ def extra_effect_key(card):
     return next((key for key, (name, text) in EXTRA_EFFECTS.items() if card.kind == 'trainer' and card.name == name and normalized(card.effect_text) == normalized(text)), None)
 
 
+@lru_cache(maxsize=8192)
 def profile(card):
     p = PROFILES.get(card.card_id)
     digest = hashlib.sha256(normalized(card.effect_text).encode()).hexdigest()
-    return p if p and p['name'] == card.name and p['effect_hash'] == digest else None
+    if p and p['name'] == card.name and p['effect_hash'] == digest:return p
+    from .auto_support import validated_profile
+    return validated_profile(card)
 
 
 def ability_key(card):
@@ -62,7 +66,8 @@ def validate_search_catalogue(state, key):
         if any(c.kind == 'trainer' and c.subtype not in {'物品卡','支援者卡','競技場卡','寶可夢道具'} for c in state.deck.cards.values()):
             raise ValueError('原始牌組含有未核對子種類的訓練家卡，不能猜測支援者檢索目標。')
     if key in {'pokepad', 'gong'}:
-        unknown = [c.name for c in state.deck.cards.values() if core.pokemon(c) and profile(c) is None]
+        unknown = [c.name for c in state.deck.cards.values() if core.pokemon(c) and
+                   (profile(c) is None or (key=='pokepad' and type(profile(c).get('has_rule_box')) is not bool))]
         if unknown:
             raise ValueError('此檢索需要尚未核對的屬性／規則框資料：'+'、'.join(sorted(set(unknown)))+'。不會猜測或省略目標。')
 
@@ -82,7 +87,7 @@ def search_targets(state, key):
 
 
 def apply_extra_effect(state, cid, target=None, defer_search=False):
-    key = extra_effect_key(state.deck.cards[cid])
+    key = core.effect_key(state.deck.cards[cid])
     validate_search_catalogue(state, key)
     new = state.clone()
     from .goal_progress import ensure,move
