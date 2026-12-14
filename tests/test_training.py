@@ -163,13 +163,14 @@ def test_unsupported_text_not_matched_by_name(practice):
 
 def test_ui_opening_undo_and_cost_preview(tmp_path, practice):
     pytest.importorskip('PySide6')
-    from PySide6.QtWidgets import QApplication, QPushButton
+    from PySide6.QtWidgets import QApplication, QPushButton,QToolButton
     from src.ui import MainWindow
     from src.battlefield_ui import EffectDialog, CountDialog
     app = QApplication.instance() or QApplication([])
     w = MainWindow(tmp_path / 'practice-ui.db')
     w.commit(practice)
-    next(b for b in w.battlefield_view.findChildren(QPushButton) if b.text() == '測起手').click()
+    turn_menu=next(b.menu() for b in w.battlefield_view.findChildren(QToolButton) if b.text()=='回合與抽牌')
+    next(a for a in turn_menu.actions() if a.text()=='測起手').trigger()
     assert w.state.training is not None
     assert w.battlefield_view.hand_badge.text() == '手牌 7 張'
     assert '重抽' in w.battlefield_view.opening_label.text()

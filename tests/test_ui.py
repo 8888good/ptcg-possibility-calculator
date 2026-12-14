@@ -33,7 +33,7 @@ def test_edit_undo_redo_async_save(app, state, tmp_path):
     assert w.report['result']['overall']['plans'][0]['probability'] == 1
     assert w.tabs.isEnabled()
     w.mode.setCurrentIndex(1)
-    assert w.report is None
+    assert w.analysis_stale and w.report is not None
     w.save_session()
     assert len(w.repo.list_sessions()) == 1
     w.close()

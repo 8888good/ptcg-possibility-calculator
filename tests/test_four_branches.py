@@ -88,12 +88,12 @@ def test_gui_has_deck_count_button_and_four_branch_results_for_first_player_turn
     while w.thread is not None and time.monotonic()<deadline:app.processEvents();time.sleep(.01)
     assert w.thread is None and w.report
     assert w.report['manual_context']['turn']==2 and w.report['manual_context']['first_player']
-    assert w.result_tabs.currentIndex()==5
-    text=w.order_view.toPlainText()
+    assert not hasattr(w,'result_tabs')
+    text=w.desktop_layout.strategy_steps.toPlainText()
     assert '莉莉艾先用' in text and '成功分支明細' in text
     assert '四分支' not in text and '分支1＋2' not in text
     assert '分支3＋4' not in text
-    assert w.result_tabs.tabText(w.result_tabs.count()-1)=='規則說明'
-    assert all(w.result_tabs.tabText(i)!='四分支分析' for i in range(w.result_tabs.count()))
+    assert w.desktop_layout.statistics.rules_fold.button.text()=='分析說明與限制'
+    assert w.desktop_layout.analysis_pages.count()==2
     assert w.report['result']['targets'][0]['four_branches']['branches'][2]['probability']==0
     w.close();app.processEvents()

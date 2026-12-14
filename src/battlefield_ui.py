@@ -4,7 +4,7 @@ import uuid
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtWidgets import (QWidget, QFrame, QLabel, QPushButton, QVBoxLayout, QHBoxLayout,
     QGridLayout, QScrollArea, QDialog, QFormLayout, QComboBox, QSpinBox, QDialogButtonBox,
-    QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView)
+    QLineEdit, QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView,QToolButton,QMenu)
 from .models import BOARD_SLOTS
 from .training import effect_key, eligible_targets, apply_effect
 from .advanced_effects import SEARCH_KEYS, top_pokemon, ability_key, field_slots, blocked
@@ -268,11 +268,11 @@ class BattlefieldView(QWidget):
         self.configure_drop(self.use_zone, 'use')
         actions.addWidget(self.use_zone)
         actions.addStretch()
-        for title, action in [('設定手牌', lambda: self.edit_requested.emit('hand')),
-                              ('設定獎賞', lambda: self.edit_requested.emit('prize'))]:
-            b = QPushButton(title)
-            b.clicked.connect(action)
-            actions.addWidget(b)
+        hand_menu=QToolButton();hand_menu.setText('手牌／獎賞');hand_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        hand_choices=QMenu(hand_menu);hand_menu.setMenu(hand_choices)
+        hand_choices.addAction('設定手牌',lambda:self.edit_requested.emit('hand'))
+        hand_choices.addAction('設定獎賞',lambda:self.edit_requested.emit('prize'))
+        actions.addWidget(hand_menu)
         self.unassigned = QPushButton()
         self.unassigned.clicked.connect(lambda: self.move_requested.emit('unassigned', 'active', None))
         actions.addWidget(self.unassigned)
@@ -281,15 +281,13 @@ class BattlefieldView(QWidget):
         self.first_player = QComboBox()
         self.first_player.addItems(['先攻', '後攻'])
         practice.addWidget(self.first_player)
-        deal = QPushButton('測起手')
-        deal.setObjectName('primary')
-        deal.setToolTip('原始牌組重新洗牌；抽七張，無基礎寶可夢則重抽，再放六張隱藏獎賞。可復原。')
-        deal.clicked.connect(lambda _: self.opening_requested.emit())
-        practice.addWidget(deal)
+        turn_menu=QToolButton();turn_menu.setText('回合與抽牌');turn_menu.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        turn_choices=QMenu(turn_menu);turn_menu.setMenu(turn_choices)
+        turn_choices.addAction('測起手',lambda:self.opening_requested.emit())
         for text, action in [('開始／下個回合', 'turn'), ('抽 1 張', 'draw'), ('取 1 張獎賞', 'prize'), ('查看獎賞', 'reveal')]:
-            b = QPushButton(text)
-            b.clicked.connect(lambda _, key=action: self.training_action.emit(key))
-            practice.addWidget(b)
+            command=turn_choices.addAction(text)
+            command.triggered.connect(lambda checked=False,key=action:self.training_action.emit(key))
+        practice.addWidget(turn_menu)
         self.opening_label = QLabel('尚未測起手')
         self.opening_label.setObjectName('cardVersion')
         practice.addWidget(self.opening_label, 1)

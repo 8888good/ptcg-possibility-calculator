@@ -151,7 +151,7 @@ def test_drag_drop_payload_and_ui_state(tmp_path):
     w.drop_card('hand','bench2','TW-17133')
     assert w.state.to_dict() == before
     assert w.status.parent() is w.analysis_page
-    assert w.cancel.parent() is w.analysis_page
+    assert w.cancel.parent() is w.progress_panel
     called = []
     w.use_effect = called.append
     w.drop_card('hand','use','TW-17133')
@@ -203,6 +203,6 @@ def test_analysis_cancel_stays_enabled_in_analysis_page(tmp_path):
         app.processEvents()
         time.sleep(.01)
     assert w.thread is None and not w.busy
-    assert w.tabs.currentIndex() == 0
+    assert w.tabs.currentIndex() == w.analysis_tab
     w.close()
     app.processEvents()

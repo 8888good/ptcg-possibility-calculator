@@ -33,17 +33,18 @@ def test_window_sizes_split_scroll_menu_and_repeated_render(tmp_path,width,heigh
     app=QApplication.instance() or QApplication([]);w=MainWindow(tmp_path/f'{width}.db');w.resize(width,height);w.show();app.processEvents()
     shell=w.desktop_layout
     assert w.tabs.count()==4 and w.tabs.tabText(3)=='推薦策略'
-    assert shell.splitter.orientation()==(Qt.Orientation.Vertical if width<1150 else Qt.Orientation.Horizontal)
-    assert shell.left_scroll.widgetResizable() and shell.right_scroll.widgetResizable()
+    w.tabs.setCurrentIndex(w.analysis_tab);shell.analysis_pages.setCurrentIndex(1);app.processEvents()
+    assert shell.path_page.split.orientation()==(Qt.Orientation.Vertical if shell.path_page.width()<1050 else Qt.Orientation.Horizontal)
+    assert shell.setup_scroll.widgetResizable() and shell.right_scroll.widgetResizable()
     titles=[a.text() for a in w.menuBar().actions()]
     assert all(t in titles for t in ['檔案','編輯','分析','檢視','工具'])
-    w.report={'result':fake_report()};before=copy.deepcopy(w.report)
+    w.report={'state':w.state.to_dict(),'result':fake_report()};before=copy.deepcopy(w.report)
     count=len(w.findChildren(QTextEdit))
     for _ in range(8):shell.render();shell.zero.setChecked(not shell.zero.isChecked());shell.details_mode(not shell.detailed)
     assert len(w.findChildren(QTextEdit))==count and w.report==before
     assert shell.strategy_table.rowCount()<=3
-    assert shell.splitter.width()<=w.width()
-    assert not w.result_tabs.isTabVisible(3)
+    assert shell.path_page.split.width()<=w.width()
+    assert not hasattr(w,'result_tabs')
     w.close();app.processEvents()
 
 def test_core_zero_remains_and_unknown_warning_not_impossible():
@@ -87,14 +88,14 @@ def test_zero_core_and_optional_category_fields():
 def test_display_modes_and_horizon_use_cached_values(tmp_path):
     app=QApplication.instance() or QApplication([]);w=MainWindow(tmp_path/'cache.db')
     r=fake_report();r['targets'][0]['deadlines']['next_turn_end']['total_acquisition']=.8
-    w.report={'result':r};old=copy.deepcopy(r)
-    w.desktop_layout.period.setCurrentIndex(2);w.desktop_layout.render()
+    r['targets'][0]['horizon']='next_turn_end';w.report={'state':w.state.to_dict(),'result':r};old=copy.deepcopy(r)
+    w.desktop_layout.render()
     assert '80.0%' in w.results.toPlainText()
-    w.desktop_layout.details_mode(True);assert w.result_tabs.isTabVisible(2)
-    assert 'resource_cost' not in w.order_view.toPlainText()
-    assert '{' not in w.order_view.toPlainText()
-    assert '預期資源消耗' in w.order_view.toPlainText()
-    w.desktop_layout.details_mode(False);assert not w.result_tabs.isTabVisible(2)
+    w.desktop_layout.details_mode(True);assert w.desktop_layout.statistics.detail_fold.button.isChecked()
+    assert 'resource_cost' not in w.desktop_layout.strategy_steps.toPlainText()
+    assert '{' not in w.desktop_layout.strategy_steps.toPlainText()
+    assert w.desktop_layout.strategy_table.horizontalHeaderItem(2).text()=='預期資源消耗'
+    w.desktop_layout.details_mode(False);assert not w.desktop_layout.statistics.detail_fold.button.isChecked()
     assert r==old;w.close()
 
 def test_clear_confirm_preserves_when_cancelled(tmp_path,state):

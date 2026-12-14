@@ -139,7 +139,9 @@ def analyze_holding(state, targets, mode='AND', cancel=None, samples=1000,
             report.update(action_order=order,entry_priority=entry)
             reports[yes['id']].append(report)
     differences={plan['id']:[] for plan in plans}
-    for _ in range(samples):
+    for sample_index in range(samples):
+        from .analysis_progress import work
+        work('舊模式：搭配策略模擬',sample_index,samples)
         if cancel and cancel():
             raise InterruptedError('分析已取消。')
         sampled = sample_world(state,rng,context)

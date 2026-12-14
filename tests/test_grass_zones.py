@@ -136,7 +136,7 @@ def test_ko_buttons_sync_persist_and_invalidate(tmp_path):
     from src.ui import MainWindow
     app=QApplication.instance() or QApplication([]);w=MainWindow(tmp_path/'ko.db')
     w.commit(world({},[E]));w.report={'old':True}
-    w.ko_button.click();assert w.analysis_ko_button.isChecked() and w.report is None
+    w.ko_button.click();assert w.analysis_ko_button.isChecked() and w.analysis_stale and w.report == {'old':True}
     loaded=GameState.from_dict(w.state.to_dict());assert loaded.training['own_knocked_out_last_turn']
     w.undo();assert not w.ko_button.isChecked()
     w.redo();assert w.analysis_ko_button.isChecked()

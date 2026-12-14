@@ -45,7 +45,8 @@ def sample_world(state, rng, context=None):
     rng.shuffle(unknown)
     public_keys = ('turn', 'first_player', 'supporter_used', 'abilities_used', 'energy_attached',
                    'stadium_played', 'entered_turn', 'evolved_turn', 'bench_trigger')
-    old = dict(state.turn_conditions);old.update(context or {})
+    old = dict(state.rule_context) if 'public_goal_progress' in state.rule_context else {}
+    old.update(state.turn_conditions);old.update(context or {})
     old.update(state.training or {})
     if state.training is not None:old['own_knocked_out_last_turn']=state.training.get('own_knocked_out_last_turn',False)
     public_keys+=('own_knocked_out_last_turn','ability_source_tokens')

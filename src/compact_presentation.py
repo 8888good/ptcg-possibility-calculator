@@ -1,6 +1,6 @@
 """Read-only presentation view models. Filtering never reaches the simulator."""
 from .display_formatters import percent,positive,text,label,GOALS,HORIZONS,METHODS,resource_text
-from .typed_presentation import event_steps
+from .typed_presentation import event_steps,validate_event_horizon
 
 def document(body):return '<html><body>'+body+'</body></html>'
 def table(rows):return '<table width="100%" cellspacing="0" cellpadding="7">'+''.join('<tr>'+''.join('<td>'+str(v)+'</td>' for v in row)+'</tr>' for row in rows)+'</table>'
@@ -18,10 +18,13 @@ def notes(result):
 def summary(result,horizon='current_turn',detailed=False,show_zero=False,precision=1,show_routes=False,charts=False):
     mode='各途徑可重疊，不可相加' if result.get('statistics_mode')=='ever' else '首次取得途徑互斥'
     out=['<p>模擬估計 · '+text(HORIZONS.get(horizon,'本回合'))+' · '+mode+'</p>']
+    if result.get('analysis_horizon'):out.append('<p>本次分析範圍：'+text(HORIZONS.get(result['analysis_horizon'],result['analysis_horizon']))+'；範圍以外顯示「未分析」。</p>')
     for target in result.get('targets',[]):
         data=target.get('deadlines',{}).get(horizon,{})
         out.append('<h3>'+text(target.get('name','關鍵卡'))+' · '+text(target.get('category',''))+'</h3>')
         out.append('<p>'+text(label(target.get('goal'),GOALS))+f' · {target.get("count",1)} 張</p>')
+        if data.get('analyzed') is False:
+            out.append('<p><b>未分析</b>：此期限超出本次範圍，請調整關鍵卡期限後重新分析。</p>');continue
         core=[('綜合上手','total_acquisition'),('可使用','legally_usable'),('目標達成','goal_success')]
         out.append(table([(f'<b>{name}</b>',f'<span style="font-size:25px;font-weight:bold;">{text(percent(data.get(key),precision))}</span>') for name,key in core]))
         if charts:
@@ -83,6 +86,7 @@ def steps(result,names,more=False):
         example=next((e for e in strategy.get('examples',[]) if e.get('success') is True),next(iter(strategy.get('examples',[])),None))
         if not example:lines.append('沒有可展示的代表性操作。');continue
         lines.append('以下為實際試驗路徑；抽牌或檢索結果不同時，後續行動也會不同。')
+        validate_event_horizon(result,example.get('events',[]))
         actions=event_steps(example.get('events',[]),names,{cid for t in result.get('targets',[]) for cid in t.get('ids',[])})
         groups={}
         for e in example.get('events',[]):groups.setdefault((e.get('turn'),e.get('action_index')),[]).append(e)

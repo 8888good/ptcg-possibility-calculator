@@ -141,7 +141,8 @@ class GameState:
     def supporter_locked(self):return bool(self._rule_value('supporter_locked',False))
 
     def pool(self):
-        self.validate(False)
+        from .analysis_runtime import validated_calculation
+        if not validated_calculation.get():self.validate(False)
         return {cid: q - sum(self.zones[z].get(cid, 0) for z in ZONES)
                 for cid, q in self.deck.counts.items()}
 
@@ -220,7 +221,32 @@ class GameState:
                 raise ValueError('測試牌局先後攻或支援者狀態格式不正確。')
 
     def clone(self):
-        return copy.deepcopy(self)
+        # Flat count maps and physical-card arrays contain immutable scalars.
+        # Copy their containers directly; retain deep isolation for unknown or
+        # nested rule extensions. Deck/card catalogues remain independently editable.
+        result=copy.copy(self)
+        result.deck=Deck(self.deck.name,self.deck.cards.copy(),self.deck.counts.copy())
+        result.zones={k:v.copy() for k,v in self.zones.items()}
+        result.battlefield={k:v.copy() for k,v in self.battlefield.items()}
+        result.known_deck_counts=self.known_deck_counts.copy()
+        result.turn_conditions=copy.deepcopy(self.turn_conditions);result.rule_context=copy.deepcopy(self.rule_context)
+        result.opening_history=copy.deepcopy(self.opening_history)
+        if self.training is None:result.training=None
+        else:
+            result.training={}
+            for key,value in self.training.items():
+                if isinstance(value,list) and all(isinstance(x,(str,int,float,bool,type(None))) for x in value):result.training[key]=value.copy()
+                elif key=='goal_progress' and isinstance(value,dict):
+                    gp={}
+                    for name,item in value.items():
+                        if name=='locations':gp[name]={k:tokens.copy() for k,tokens in item.items()}
+                        elif isinstance(item,list) and all(isinstance(x,(str,int,float,bool,type(None))) for x in item):gp[name]=item.copy()
+                        elif isinstance(item,dict) and all(isinstance(x,(str,int,float,bool,type(None))) for x in item.values()):gp[name]=item.copy()
+                        else:gp[name]=copy.deepcopy(item)
+                    result.training[key]=gp
+                elif isinstance(value,dict) and all(isinstance(x,(str,int,float,bool,type(None))) for x in value.values()):result.training[key]=value.copy()
+                else:result.training[key]=copy.deepcopy(value)
+        return result
 
     def pokemon_stack(self, slot):
         """One Pokemon per seat; verified evolution cards form one stack."""

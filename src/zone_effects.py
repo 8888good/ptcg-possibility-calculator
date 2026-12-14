@@ -67,6 +67,8 @@ def begin(state,cid):
     else:
         pending=dict(key=key,name=state.deck.cards[cid].name,count=s['count'],zone=s['zone'])
         if key=='zone_bug':
+            from .path_randomness import prepare
+            prepare(new,7,'peek')
             pending['visible_top']=dict(Counter(new.training['deck_order'][:7]))
             seen=progress['deck'][:7]
             progress['not_prize']=list(set(progress.get('not_prize',[]))|set(seen))

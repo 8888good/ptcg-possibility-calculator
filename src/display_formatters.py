@@ -23,5 +23,5 @@ def resource_text(cost):
 def error_text(error):
     message=str(error)
     if 'No such file' in message or 'Errno 2' in message:return '找不到指定檔案，請重新選擇有效檔案。'
-    if message.startswith(('Traceback','<','{')):return '操作未完成，請確認輸入內容；完整資訊可由除錯視窗查看。'
+    if message.startswith(('Traceback','<','{')) or any(x in message for x in ('KeyError','AttributeError','TypeError','NoneType','object at 0x','Traceback (')):return '操作未完成，請確認輸入內容；完整資訊可由除錯視窗查看。'
     return message.removeprefix('ValueError: ').removeprefix('TypeError: ')

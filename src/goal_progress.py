@@ -84,7 +84,7 @@ def shuffle(state,rng):
 
 
 def resample(state,new,rng):
-    old=state.training.get(KEY) if state.training else None
+    old=state.training.get(KEY) if state.training else state.rule_context.get('public_goal_progress')
     if not old and not state.known_deck_counts:
         ensure(new);return
     progress=deepcopy(old or ensure(new))

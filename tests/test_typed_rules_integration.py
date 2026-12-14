@@ -39,12 +39,12 @@ def test_supporter_used_history_survives_consumed_allowance():
 def test_other_supporter_draw_consumes_right_but_next_turn_reset_can_restore_it():
     boss=cid('老大的指令');lillie=cid('莉莉艾的決意')
     state=world({lillie:1},[boss,E,E])
-    report=analyze(state,Target(frozenset({boss}),goal=G.ACQUIRE))
+    report=analyze(state,Target(frozenset({boss}),goal=G.ACQUIRE,horizon=H.NEXT_TURN_START))
     current=row(report);future=row(report,'next_turn_start')
     assert current['total_acquisition']==current['direct_draw']==1
     assert current['acquisition_with_supporter_unavailable']==1 and current['legally_usable']==0
     assert future['held_at_end_of_turn']==future['legally_usable']==1
-    locked=analyze(state,Target(frozenset({boss}),goal=G.ACQUIRE),opponent_scenario='supporter_locked_next')
+    locked=analyze(state,Target(frozenset({boss}),goal=G.ACQUIRE,horizon=H.NEXT_TURN_START),opponent_scenario='supporter_locked_next')
     assert row(locked,'next_turn_start')['legally_usable']==0
 
 

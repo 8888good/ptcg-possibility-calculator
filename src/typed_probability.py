@@ -15,6 +15,8 @@ from .training import apply_effect,draw_into_hand,take_prize
 from .rule_engine import RuleEngine
 from .card_access import category
 from .version import APP_VERSION
+from .analysis_progress import work
+from .analysis_runtime import calculation
 
 DEADLINES=('current_turn','next_turn_start','next_turn_end','cumulative')
 GOAL_METRIC={TG.ACQUIRE:'total_acquisition',TG.HOLD_AT_END_OF_TURN:'held_at_end_of_turn',
@@ -242,16 +244,22 @@ class GoalPolicy(Policy):
         return tri(values,self.mode) is True
 
 
-def execute_action(state,action,policy):
+def canonical_action(state,action):
     kind,source,argument=action
     if kind in {'play_card','use_card','use_ability','attach_tool','nest_ball','rare_candy','use_stadium'}:
-        return RuleEngine.execute(state,action,selector=lambda paid,ids:policy.best(paid,ids))
-    if kind=='place':return RuleEngine.execute(state,('play_card',source,argument))
+        return action
+    if kind=='place':return ('play_card',source,argument)
     if kind=='ability':
         cid=top_pokemon(state,source)
-        return RuleEngine.execute(state,('use_ability',cid,dict(slot=source,energy=argument)),selector=lambda paid,ids:policy.best(paid,ids))
+        return ('use_ability',cid,dict(slot=source,energy=argument))
     options=dict(discard=argument) if kind=='search' else dict(target=argument)
-    return RuleEngine.execute(state,('use_card',source,options),selector=lambda paid,ids:policy.best(paid,ids))
+    return ('use_card',source,options)
+
+def execute_action(state,action,policy):
+    action=canonical_action(state,action)
+    from .analysis_trace import record
+    record('action',action)
+    return RuleEngine.execute(state,action,selector=lambda paid,ids:policy.best(paid,ids))
 
 
 def run_turn(state,policy,cancel=None):
@@ -276,6 +284,8 @@ def run_turn(state,policy,cancel=None):
 
 
 def begin_next(state,trial,opponent):
+    from .analysis_trace import record
+    record('action',('next_turn','',None))
     before=state;new=state.clone();t=new.training
     trial.tracker.observe(before,new,('turn_end','',None))
     t['turn']+=1;t['supporter_used']=False;t['supporter_usage_count']=0;t['abilities_used']={}
@@ -284,23 +294,48 @@ def begin_next(state,trial,opponent):
     if opponent=='supporter_locked_next':t['supporter_locked']=True
     trial.observe(before,new,('turn_start','',None));return new
 
+def finish_horizon(state,policy,boundary,opponent='none',cancel=None):
+    """Run only within the requested boundary, including lazy continuations."""
+    from .analysis_horizon import AnalysisHorizon
+    trial=policy.trial;capped=False
+    if state.training['turn']==trial.initial_turn:
+        if not state.training.get('_path_ended'):state,capped=run_turn(state,policy,cancel)
+        trial.snapshot(state,'current_turn')
+        if boundary is AnalysisHorizon.CURRENT_TURN_END:
+            trial.tracker.turn_ended(state);return state,capped
+        state=begin_next(state,trial,opponent);state.training.pop('_path_ended',None)
+        trial.snapshot(state,'next_turn_start')
+        if boundary is AnalysisHorizon.NEXT_TURN_START:return state,capped
+        if state.training['deck_order']:
+            before=state;state=state.clone();draw_into_hand(state,1);trial.observe(before,state,('natural_draw','',None))
+        else:state.training['game_over']=True
+    if boundary is AnalysisHorizon.NEXT_TURN_START:return state,capped
+    if not state.training.get('game_over') and not state.training.get('_path_ended'):
+        state,cap2=run_turn(state,policy,cancel);capped=capped or cap2
+    trial.snapshot(state,'next_turn_end');trial.snapshot(state,'cumulative');trial.tracker.turn_ended(state)
+    return state,capped
+
 
 class Accumulator:
     def __init__(self,targets):
-        self.targets=targets;self.rows=[{h:defaultdict(float) for h in DEADLINES} for _ in targets]
+        self.targets=targets;self.analyzed=set();self.rows=[{h:defaultdict(float) for h in DEADLINES} for _ in targets]
         self.null=[{h:set() for h in DEADLINES} for _ in targets];self.methods=[{h:{k:Counter() for k in ('first_methods','ever_methods','completion_methods')} for h in DEADLINES} for _ in targets]
         self.good=0;self.unknown=0;self.fail_current=0;self.rescue=0;self.rescue_unknown=0;self.resources=Counter();self.limits=set();self.examples=[];self.caps=0;self.sup_used=0
         self.target_fail=[0]*len(targets);self.target_rescue=[0]*len(targets)
         self.target_rescue_unknown=[0]*len(targets)
 
     def add(self,trial,state,mode,capped):
+        self.analyzed.update(trial.snapshots)
         chosen=[]
         for i,target in enumerate(self.targets):
             chosen.append(trial.snapshots[target.horizon.value][i]['goal_success'])
             if trial.snapshots['current_turn'][i]['goal_success'] is False:
-                self.target_fail[i]+=1;self.target_rescue[i]+=trial.snapshots['next_turn_end'][i]['goal_success'] is True
-                self.target_rescue_unknown[i]+=trial.snapshots['next_turn_end'][i]['goal_success'] is None
+                self.target_fail[i]+=1
+                future=trial.snapshots.get('next_turn_end')
+                self.target_rescue[i]+=bool(future) and future[i]['goal_success'] is True
+                self.target_rescue_unknown[i]+=not future or future[i]['goal_success'] is None
             for horizon in DEADLINES:
+                if horizon not in trial.snapshots:continue
                 metrics=trial.snapshots[horizon][i]
                 for key,value in metrics.items():
                     if key in self.methods[i][horizon]:
@@ -310,7 +345,7 @@ class Accumulator:
                     else:self.rows[i][horizon][key]+=bool(value)
         success=tri(chosen,mode);self.good+=success is True;self.unknown+=success is None
         current=tri([r['goal_success'] for r in trial.snapshots['current_turn']],mode)
-        future=tri([r['goal_success'] for r in trial.snapshots['next_turn_end']],mode)
+        future=tri([r['goal_success'] for r in trial.snapshots['next_turn_end']],mode) if 'next_turn_end' in trial.snapshots else None
         if current is False:self.fail_current+=1;self.rescue+=future is True;self.rescue_unknown+=future is None
         self.resources.update(trial.resources);self.limits.update(trial.limitations);self.caps+=capped
         self.sup_used+=any(e.kind=='SupporterUsageConsumed' for e in trial.tracker.events)
@@ -324,6 +359,11 @@ class Accumulator:
         for i,target in enumerate(self.targets):
             deadlines={}
             for horizon in DEADLINES:
+                if horizon not in self.analyzed:
+                    from .analysis_horizon import unavailable_breakdown
+                    template={**dict(self.rows[i]['current_turn']),**{k:None for k in self.null[i]['current_turn']},**{k:dict(v) for k,v in self.methods[i]['current_turn'].items()}}
+                    deadlines[horizon]=unavailable_breakdown(template)
+                    continue
                 row={key:None if key in self.null[i][horizon] else value/samples for key,value in self.rows[i][horizon].items()}
                 for key in self.null[i][horizon]:row[key]=None
                 for key,counter in self.methods[i][horizon].items():row[key]={m.value:counter[m.value]/samples for m in AM}
@@ -357,10 +397,14 @@ class Accumulator:
             conditional_next_success=self.rescue/self.fail_current if self.fail_current and not self.rescue_unknown else None)
 
 
+@calculation
 def analyze_typed(state,targets,mode='AND',samples=1000,seed=20261127,context=None,cancel=None,
-                  statistics_mode='first',opponent_scenario='none',prize_draws=0):
+                  statistics_mode='first',opponent_scenario='none',prize_draws=0,collector=None,analysis_horizon=None):
+    work('驗證牌組與遊戲狀態')
     from .deck_knowledge import analysis_state
     state=analysis_state(state);state.validate();validate_targets(state,targets,mode)
+    from .analysis_horizon import AnalysisHorizon
+    boundary=AnalysisHorizon.for_targets(targets,analysis_horizon)
     if type(samples) is not int or not 1<=samples<=20000:raise ValueError('試算次數須為1至20000。')
     if statistics_mode not in {'first','ever'}:raise ValueError('未知的取得途徑統計模式。')
     if opponent_scenario not in {'none','supporter_locked_next'}:raise ValueError('未知的對手干擾情境。')
@@ -370,31 +414,58 @@ def analyze_typed(state,targets,mode='AND',samples=1000,seed=20261127,context=No
     for allow,entry,title in ((False,'draw_first','不使用喵喵ex'),(True,'meow_first','允許喵喵ex，優先檢索來源'),(True,'draw_first','允許喵喵ex，優先抽牌來源')):
         for order,order_title in (('ability_first','特性優先'),('supporter_first','支援者優先')):
             configs.append((allow,entry,order,title+'／'+order_title))
+    # Absence from the complete catalogue proves these switches cannot affect
+    # any action. Keep six reports, but reuse complete paired trials, not the
+    # best outcome from several strategies.
+    has_meow=any(ability_key(c)=='meow_catch' for c in state.deck.cards.values())
+    has_preference=any(ability_key(c) or '支援者' in c.subtype for c in state.deck.cards.values())
+    actual_trials=policy_cache_hits=0
     accumulators=[Accumulator(targets) for _ in configs];rng=random.Random(seed)
     restrictions=('supporter_usage_count','supporter_usage_limit','supporter_locked','item_locked','ability_locked','bench_locked','evolution_locked','stadium_locked','tool_locked','search_locked','pokemon_entry_locked','energy_attachment_locked','allow_first_turn_supporter','tool_attachment_limit')
     public=dict(state.rule_context);public.update(state.turn_conditions);public.update(context or {});public.update(state.training or {})
     deck_distributions=[Counter() for _ in targets];prize_distributions=[Counter() for _ in targets]
+    ordered_belief=None
+    if state.rule_context.get('known_deck_top') or state.rule_context.get('known_deck_bottom'):
+        # Optional public ordering was introduced with path application. Reuse
+        # its conditional hidden belief; the ordinary sampling path is unchanged.
+        from .interactive_path import PathSession
+        ordered_session=PathSession(state,targets,mode,context,seed=seed,cancel=cancel)
+        ordered_belief=ordered_session.current
+    completed=0;nodes=0
+    work('建立未知牌庫、獎賞與策略清單')
     for _ in range(samples):
         if cancel and cancel():raise InterruptedError('分析已取消。')
-        sampled=sample_world(state,rng,context)
+        if ordered_belief is None:sampled=sample_world(state,rng,context)
+        else:
+            sampled=rng.choices(ordered_belief.particles,[float(p.weight) for p in ordered_belief.particles],k=1)[0].state.clone()
+            from .goal_progress import ensure
+            gp=ensure(sampled);order=sampled.training.get('_path_order',{});pairs=list(zip(sampled.training['deck_order'],gp['deck']))
+            a=len(order.get('top',[]));b=len(pairs)-len(order.get('bottom',[]));middle=pairs[a:b];rng.shuffle(middle);pairs=pairs[:a]+middle+pairs[b:]
+            sampled.training['deck_order']=[k for k,_ in pairs];gp['deck']=[t for _,t in pairs];sampled.training['seed']=rng.getrandbits(64)
         dc=Counter(sampled.training['deck_order']);pc=Counter(sampled.training['prizes'])+Counter(sampled.zones['prize'])
         for index,target in enumerate(targets):
             deck_distributions[index][sum(dc[cid] for cid in target.ids)]+=1
             prize_distributions[index][sum(pc[cid] for cid in target.ids)]+=1
         for key in restrictions:
             if key in public:sampled.training[key]=deepcopy(public[key])
-        for config,accumulator in zip(configs,accumulators):
-            allow,entry,order,_=config;world=sampled.clone();trial=Trial(world,targets)
-            for _prize in range(prize_draws):
-                before=world;world=take_prize(world);trial.observe(before,world,('prize','',None))
-            policy=GoalPolicy(state,targets,mode,trial,allow,order,entry)
-            world,capped=run_turn(world,policy,cancel);trial.snapshot(world,'current_turn')
-            world=begin_next(world,trial,opponent_scenario);trial.snapshot(world,'next_turn_start')
-            if world.training['deck_order']:
-                before=world;world=world.clone();draw_into_hand(world,1);trial.observe(before,world,('natural_draw','',None))
-                world,cap2=run_turn(world,policy,cancel);capped=capped or cap2
-            else:world.training['game_over']=True
-            trial.snapshot(world,'next_turn_end');trial.snapshot(world,'cumulative')
+        if collector:collector.world(sampled)
+        paired={}
+        for config_index,(config,accumulator) in enumerate(zip(configs,accumulators)):
+            if collector:collector.begin()
+            allow,entry,order,_=config
+            identity=(allow if has_meow else False,entry if has_meow else '',order if has_preference else '')
+            if identity in paired:
+                world,trial,capped,trace=paired[identity];policy_cache_hits+=1
+                if collector:collector.events=trace
+            else:
+                world=sampled.clone();trial=Trial(world,targets)
+                for _prize in range(prize_draws):
+                    from .analysis_trace import record
+                    record('action',('prize','',None))
+                    before=world;world=take_prize(world);trial.observe(before,world,('prize','',None))
+                policy=GoalPolicy(state,targets,mode,trial,allow,order,entry)
+                world,capped=finish_horizon(world,policy,boundary,opponent_scenario,cancel);actual_trials+=1
+                paired[identity]=(world,trial,capped,collector.events if collector else None)
             # Record overlapping route unions without summing per-method rates.
             for rows in trial.snapshots.values():
                 for row in rows:
@@ -403,6 +474,10 @@ def analyze_typed(state,targets,mode='AND',samples=1000,seed=20261127,context=No
                         ever_deck_search=ever[AM.DECK_SEARCH.value],ever_discard_recovery=ever[AM.DISCARD_RECOVERY.value],
                         ever_prize_acquisition=ever[AM.PRIZE_ACQUISITION.value],ever_other_acquisition=ever[AM.OTHER.value],ever_already_in_hand=ever[AM.ALREADY_IN_HAND.value])
             accumulator.add(trial,world,mode,capped)
+            if collector:collector.finish(config_index,trial,mode)
+            completed+=1;nodes+=len(trial.tracker.events)
+            work('執行策略模擬',completed,samples*len(configs),nodes)
+    work('整理策略與機率統計',nodes=nodes)
     strategies=[]
     for i,(config,accumulator) in enumerate(zip(configs,accumulators)):
         report=accumulator.report(state,samples,statistics_mode,prize_draws)
@@ -413,6 +488,9 @@ def analyze_typed(state,targets,mode='AND',samples=1000,seed=20261127,context=No
         strategies.append(report)
     best=max(strategies,key=lambda r:(r['goal_probability'] if r['goal_probability'] is not None else -1,-r['resource_cost'].get('actions',0)))
     return dict(typed_analysis=True,app_version=APP_VERSION,method='typed-events-v1',effects=True,mode=mode,samples=samples,seed=seed,
+        initial_turn=public.get('turn',1),
+        analysis_horizon=boundary.value,analyzed_deadlines=list(boundary.deadlines),
+        optimization=dict(actual_policy_trials=actual_trials,policy_cache_hits=policy_cache_hits,policy_results=samples*len(configs)),
         statistics_mode=statistics_mode,opponent_scenario=opponent_scenario,prize_draws=prize_draws,
         targets=best['targets'],strategies=strategies,recommended_strategy=best['id'],goal_probability=best['goal_probability'],
         conditional_next_success=best['conditional_next_success'],
@@ -422,4 +500,5 @@ def analyze_typed(state,targets,mode='AND',samples=1000,seed=20261127,context=No
             '未提供到期資訊的既有限制或例外上限視為持續生效；不推測對手牌組或未建模卡文的解除時機。',
             '假設取獎為行動前可取得指定張數的條件式試算，並非預測攻擊擊倒或比賽勝率；未啟用時取獎指標為N/A。',
             '首次模式：需求1張按首次上手來源互斥分類；多張需求按補足不同實體副本的最後取得途徑分類。曾經模式可重疊，不可相加。',
-            '直接從牌庫進場不計入上手；已用、丟棄、洗回與原已持有分別以實體副本及事件追蹤。未知使用效果顯示N/A。'])
+            '直接從牌庫進場不計入上手；已用、丟棄、洗回與原已持有分別以實體副本及事件追蹤。未知使用效果顯示N/A。']+
+            (['已知牌庫頂端／底端已條件化；可能牌況上限256，超過時採近似後驗抽樣。'] if ordered_belief is not None else []))

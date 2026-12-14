@@ -38,7 +38,7 @@ def test_dynamic_goals_and_serialized_deadline(tmp_path,state):
     target=w.targets[0]
     assert target.goal==TargetGoal.ATTACH and target.horizon==TargetHorizon.NEXT_TURN_END and target.destination=='bench1'
     assert target.to_dict()['horizon']=='next_turn_end'
-    assert w.result_tabs.tabText(w.result_tabs.count()-1)=='規則說明'
+    assert w.desktop_layout.statistics.rules_fold.button.text()=='分析說明與限制'
     w.close();app.processEvents()
 
 
@@ -59,8 +59,8 @@ def test_typed_worker_dispatches_scenarios_and_renders_na(tmp_path,state,monkeyp
     assert w.report['targets'][0]['horizon']=='next_turn_start'
     assert 'N/A' in w.results.toPlainText() and '0.0%' in w.results.toPlainText()
     assert '可重疊' in w.results.toPlainText() and '不可相加' in w.results.toPlainText()
-    assert not w.analysis_settings_toggle.isChecked() and not w.result_tabs.isTabVisible(4)
-    assert '抽到檢索卡後' in w.paths_view.toPlainText()
+    assert not hasattr(w,'result_tabs') and w.desktop_layout.statistics.table.rowCount()==1
+    assert '抽到檢索卡後' in w.desktop_layout.strategy_steps.toPlainText()
     w.close();app.processEvents()
 
 

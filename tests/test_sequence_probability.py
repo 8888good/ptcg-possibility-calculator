@@ -156,21 +156,21 @@ def test_gui_automatically_shows_the_two_exact_screenshot_routes(tmp_path):
     assert w.thread is None and w.report
     from src.version import APP_VERSION
     assert w.report['app_version']==APP_VERSION
-    assert w.result_tabs.currentIndex()==5
+    assert not hasattr(w,'result_tabs')
     from src.order_presentation import visible_orders
     for plan in w.report['result']['overall']['plans']:
         visible=visible_orders(plan)
         assert visible
         if len(visible)>1:
-            assert '特性優先' in w.order_view.toPlainText() and '支援者優先' in w.order_view.toPlainText()
+            assert '特性優先' in w.desktop_layout.strategy_steps.toPlainText() and '支援者優先' in w.desktop_layout.strategy_steps.toPlainText()
         elif visible[0].get('merged_order'):
             assert len({order['execution_fingerprint'] for order in plan['orders'] if order['probability']>0})==1
-            assert visible[0]['title'] in w.order_view.toPlainText()
-    assert '戰鬥鑼' in w.paths_view.toPlainText()
-    assert '手牌：' not in w.paths_view.toPlainText()
-    assert w.result_tabs.tabText(w.result_tabs.count()-1)=='規則說明'
+            assert visible[0]['title'] in w.desktop_layout.strategy_steps.toPlainText()
+    assert '戰鬥鑼' in w.desktop_layout.strategy_steps.toPlainText()
+    assert '手牌：' not in w.desktop_layout.strategy_steps.toPlainText()
+    assert w.desktop_layout.statistics.rules_fold.button.text()=='分析說明與限制'
     assert '所有試驗都納入機率' in w.analysis_rules_view.toPlainText()
-    text = w.sequence_view.toPlainText()
+    text = w.desktop_layout.strategy_steps.toPlainText()
     assert '88.4562%' in text and '21.9295%' in text
     assert '另棄2張非關鍵卡' in text
     assert '裁判 ×1' not in text and '戰鬥鑼 ×1' not in text

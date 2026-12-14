@@ -11,6 +11,7 @@ from .training import effect_key
 from .achievement import successful_route
 from .sequence_probability import explicit_routes
 from .version import APP_VERSION
+from .analysis_progress import work
 
 METHOD_VERSION = 'typed-held-or-used-orders-4'
 
@@ -129,11 +130,14 @@ def assess_supporter(state,target):
 
 
 def analyze_acquisition(state,targets,mode='AND',cancel=None,samples=1000,seed=20261127,context=None,effects=True):
+    if state.rule_context.get('known_deck_top') or state.rule_context.get('known_deck_bottom'):
+        raise ValueError('目前有已知牌庫順序，請使用「依種類、目標與期限分析」或互動式路徑；舊分析模式尚未支援此條件。')
     from .deck_knowledge import analysis_state
     state=analysis_state(state)
     # Keep the prior two combined procedures for explicit mixed-action plans;
     # their rates are NOT used as the draw/search breakdown below.
     overall = analyze_holding(state,targets,mode,cancel,samples,seed,context,effects)
+    work('建立卡種、限定路線及分支')
     result = {'app_version':APP_VERSION,'method':METHOD_VERSION,'mode':mode,'checkpoint':CHECKPOINT,'event':'held_or_used',
               'next_turn_draws':0,'next_turn_actions':False,'effects':effects,'samples':samples if effects else 0,
               'seed':seed,'targets':[],'overall':overall,'warnings':[],
@@ -180,7 +184,8 @@ def analyze_acquisition(state,targets,mode='AND',cancel=None,samples=1000,seed=2
     from .order_comparison import ORDERS,stats,record,finish
     reports={id(method):[stats(order,title) for order,title in ORDERS] for _,_,method,_ in jobs}
     differences={id(method):[] for _,_,method,_ in jobs}
-    for _ in range(samples):
+    for sample_index in range(samples):
+        work('舊模式：抽牌與檢索模擬',sample_index,samples)
         if cancel and cancel(): raise InterruptedError('分析已取消。')
         sampled = sample_world(state,rng,context)
         for target,policy,method,is_supporter in jobs:

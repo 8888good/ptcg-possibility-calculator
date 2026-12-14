@@ -257,9 +257,14 @@ class RuleEngine:
         if not pending:return state
         select=selector or (lambda paid,ids:sorted(ids)[0] if ids else None)
         key=pending.get('key','ultra_ball') if isinstance(pending,dict) else 'ultra_ball'
+        from .analysis_trace import record
+        from collections import Counter
+        pool=(pending['visible_top'] if key=='zone_bug' else state.zones['discard'] if key in {'zone_energy','zone_lana'} else Counter(state.training['deck_order']))
+        record('inspection',{k:q for k,q in pool.items() if q})
         if key=='nest_ball':
             ids=[k for k in set(state.training['deck_order']) if state.deck.cards[k].kind=='basic_pokemon']
-            return finish_direct_search(state,select(state,ids))
+            target=select(state,ids);record('selection',[target] if target else [])
+            return finish_direct_search(state,target)
         if key.startswith('zone_'):
             from .zone_effects import choices,finish
             pool=choices(state);selected=[];stages=set()
@@ -271,7 +276,9 @@ class RuleEngine:
                 if target not in ids:raise ValueError('檢索選擇不合法。')
                 selected.append(target);pool[target]-=1
                 if key=='zone_dawn':stages.add(profile(state.deck.cards[target])['stage'])
+            record('selection',selected)
             return finish(state,selected)
-        return finish_ultra_search(state,select(state,eligible_targets(state,key)))
+        target=select(state,eligible_targets(state,key));record('selection',[target] if target else [])
+        return finish_ultra_search(state,target)
 
     finish_direct_search=staticmethod(finish_direct_search)

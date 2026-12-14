@@ -1,3 +1,78 @@
+3.5 — 2026-12-07
+
+Full regression: 434 passed in 278.42s.
+Post-freeze affected-area regression: 53 passed in 24.08s (includes the separately added external-path snapshot test).
+Original regression assertions for removed legacy tabs and cleared stale results migrated to their actual replacement views; numerical and rule assertions retained.
+Command: python -m pytest -q --disable-warnings --maxfail=2
+Environment: Windows, Python3.12.14, PySide6; normal automated GUI suite uses offscreen Qt.
+
+PASS: canonical count keys merge private shuffles/RNG/logs/alpha-renamed physical copies and unrelated hand order; retain rights, known order, target histories and per-copy usage.
+PASS: weights normalize to1; cap applies after equivalent merge at each node; inherited approximation and omitted mass remain explicit; joint prize DP skips throwaway materialization.
+PASS: original retained MC ledger and six policy reports match3.4 exactly on synthetic and existing official-deck fixtures; probabilities, confidence, resources and events unchanged (version/instrumentation excluded).
+PASS: rare legal draw outside retained approximate prize support is replenished from the original joint prior and observation history; exact impossible outcomes still rejected, insufficient recovery remains incomplete.
+PASS: deep immutable snapshots, actual target names/counts/goals/AND-OR/positions/deadlines, private order redaction, stale-result preservation and atomic replacement of all three views.
+PASS: external loaded paths bind their own snapshot; returning to statistics restores the original snapshot and seed is not invented for old imports.
+PASS: main zero target remains; tiny positive rate is not rounded to0; supporter current-use column does not borrow a future-period value.
+PASS: four pages, real collapsed input controls, no legacy seven result tabs or duplicate toolbar factories; zero-filter/mode menus and typed/legacy rendering retained.
+PASS: genuine turn-menu actions, legal7-card opening then6 hidden prizes, staged exact2-card Ultra Ball cost/paid inspection/legal search, no double pay, rollback/history, no hypothetical-state mutation of actual game.
+PASS: root/path GUI tasks, cancel/late-result protection, progress counts, current-only termination/before-draw next-start, focused and unfocused wheel protection.
+PASS: native Windows Qt with actual devicePixelRatio1.25 and1.5 at physical targets1024x768,1280x720,1366x768,1920x1080; logical size and maximum available work area recorded in outputs/qa35/dimensions-*.json. Fixed primary confirmation remains visible; narrow views collapse history/summary and scroll current options. Global Windows DPI setting unchanged.
+PASS: final frozen EXE and all src/main bytecode match source. Native Windows startup/self-check passed.
+PASS: native/source raw reports, original sampled worlds, recorded graph and root metrics match (only generated analysis UUID excluded).
+
+MEASURED: same synthetic60 samples, cap32, seed, three unprofiled runs: median5.640565→0.768491 sec. Root candidates60→60; merged60→1; retained23→1; over-cap nodes1→0; original graph126→126; probability delta0. Python allocation peak1,804,593→2,047,746 bytes (+13.5%, not RSS and not a memory-saving claim). Cold cache0 hits/2 misses; baseline did not instrument hits. Full profile and limits in OPTIMIZATION-3.5.md.
+
+Known limits: flat AND/OR only (nested input rejected); no speculative cross-print merging; Monte Carlo/policy and capped posterior approximations remain; very rare/deep history recovery may remain incomplete; original graph recording has its separate existing budget. Unknown effects, attacks, full opponent turns and global-optimum claims remain unsupported.
+
+Previous release:
+
+3.4 — 2026-12-06
+
+Final full regression: 415 passed in 274.57s.
+Final affected-area regression: 40 passed in 45.42s.
+Command: python -m pytest -q --disable-warnings --maxfail=2
+Environment: Windows, Python 3.12.14, PySide6; automated GUI tests use offscreen Qt.
+
+PASS: staged Ultra Ball use / exact two-card public cost / paid inspection / legal Pokemon selection or fail-to-find / final shuffle; another Ultra Ball may be a cost, the played copy cannot.
+PASS: generic ability-energy, source-slot and effect-target stages; no other action during unresolved choices; history and paid-random snapshots do not pay twice.
+PASS: independent node budgets80/90/100 with total270; only an oversized150-state node resamples; equivalent worlds merge first, weights sum to1, omitted mass and inherited approximation remain explicit.
+PASS: shared original MC statistics/graph stay consistent when live node distributions are capped at3 or7; original trial ledger remains separate.
+PASS: current-turn scope never calls begin_next / natural next-turn draw / next-turn reset; current end is terminal; future fields are None+unanalyzed rather than zero.
+PASS: next-turn-start keeps existing before-draw definition; next-turn-end supports future draw/actions; deadlines are isolated in cache keys.
+PASS: supporter draw acquisition does not grant another current supporter use; out-of-scope strategy text is rejected; old future caches/continuations migrate safely.
+PASS: original current-turn metrics match3.3 per strategy in the existing official-deck fixture; future output intentionally changes to unanalyzed.
+PASS: native Windows startup/self-check; every frozen src module and main match final source bytecode.
+PASS: native/source statistics, original sampled worlds, recorded graph and root metrics match exactly except analysis UUID; native mid-cost and paid-inspection path files match source as well.
+PASS: actual Windows Qt staged UI workflow, real background shared analysis, collapsed distribution details, terminal state and original-game isolation; 1280x900 and1024x768 screenshots reviewed.
+PASS: existing wheel protection, legal draw filtering, menus, progress, cancellation, imports and prior card effects retained.
+
+Limits: heuristic policies, not globally optimal play. Unsupported card texts/attacks/opponent actions remain unsupported. Generic interactive stages cover legal action fields supplied by the implemented rule engine, not every theoretical PTCG effect. Original trial ledger / graph budget / time limit / live per-node cap are intentionally separate. Weighted approximation is marked and never counted as automatic failure.
+
+Earlier release history follows:
+
+3.3 — 2026-12-06
+
+Full regression: 403 passed in 303.09s.
+Final affected-area run: 19 passed in 38.44s.
+Command: python -m pytest -q --disable-warnings --maxfail=2
+Environment: Windows, Python 3.13, PySide6; GUI tests use offscreen Qt.
+
+PASS: one typed analysis yields statistics and interactive root; root metric equals the original selected policy and deadline.
+PASS: original statistics exactly match 3.2 after version normalization for the existing official-deck scenario.
+PASS: weighted child success equals parent success under the same recorded policy; cached root/branches do not rerun trials.
+PASS: original state/statistics remain unchanged by hypothetical paths; settings invalidate both; stale results are ignored.
+PASS: known-order/joint quantity limits, automatic other-card remainder, unknown identity retention, source/permission/deadline filters.
+PASS: focused/unfocused spin/double-spin/slider/closed-combo wheel cannot change values; parent scroll works; popup wheel, keyboard and buttons work.
+PASS: shared graph/path save-load; CLI --path-output exports both views in one computation.
+PASS: native Windows startup/self-check screenshot and clean exit.
+PASS: every bundled src module and main entry match final source bytecode.
+PASS: native/source statistics, sampled worlds, recorded graph and root metrics match exactly, excluding only the analysis UUID.
+PASS: 1280x900 and 1024x768 source GUI preview; corrected numeric-editor text layout and verified the edit rectangle.
+
+Limitations: six declared heuristic strategies, not global optimal play; Monte Carlo uncertainty remains. Recorded graph budget is 50000 prefixes, then new branches are evaluated lazily. Presentation relevance is conservative and never removes cards from the backend model. Original trials remain complete; the 256 possible-state default caps additional conditional expansion, not the original trial set. Unsupported effects/attacks/opponent turns are not inferred.
+
+Earlier release history follows:
+
 ........................................................................ [ 44%]
 ........................................................................ [ 88%]
 ..................                                                       [100%]
@@ -48,4 +123,8 @@ Native/source full reports and final packaged source bytecode match. Independent
 2.9 — 2026-12-01: Full344 tests passed. All12 requested scenarios represented. Typed target/model roundtrips, physical event provenance, first/ever/completion routes, draw-to-search attribution, initial/recovered copy deduplication, empty-Meow no acquisition, supporter first-turn/used/limit2 checks, historical use, future-only preservation, nextturn resets/locks, Nest directbench nothand, Candy legality, Forest evolution, tool attachment vs effects, normal/effect energy and N/A verified. Legacy modes and new typedGUI tested. Full20-trial typed native/source JSON matches all6 policies,4 deadlines, events and provenance; packaged modules/source bytecode and Windows startup verified. Unmodeled attacks/HP/specialeffects and global optimality remain explicit limitations.
 
 3.0 — 2026-12-01: Full359 tests passed in155.75s; final15 presentation/GUI tests passed after the final resource-text adjustment. Verified five logical window sizes (1024x768,1280x720,1366x768,1600x900,1920x1080), maximized/restored, scrolling, responsive split orientation, repeated rendering without growing QTextEdit count, working menu dispatch, cancel-confirm behavior, zero/unknown/tiny-positive formatting, category fields, cached period switching, numeric table sorting and unchanged raw reports. Native Qt widgets rendered under offscreen scale1.0/1.25/1.5; screenshots inspected for compact results, battle layout and light strategy. This is Qt scaling coverage, not a change to the actual Windows display setting or a claim covering every monitor/font combination. All14 engine/model modules exactly match deployed2.9 bytecode. Full20-trial 3.0 native report exactly matches the2.9 reference after changing only app_version: all6 policies,4 deadlines, rates, events and provenance. All packaged modules match final source; independent Windows EXE startup and screenshot verified. GUI filtering never removes raw analysis data. Existing heuristic/search/effect limitations remain unchanged.
+
+3.1 — 2026-12-03: Full387 tests passed in161.69s. Added28 path/progress/GUI tests. Verified exact90/1140 multivariate example, full partition mass1, impossible counts, known/unknown prizes and posterior2/17, partial identities, repeated conditional draws and path products, two Ultra Balls/costs, paid inspection before selection, source-token resolution/provenance, supporter limits, Nest direct entry, known top/bottom and remaining-prefix preservation, public-order application/statistics, AND/OR behavior, history branching, JSON/RNG roundtrip, isolated application/public-use history, cancellation/timeout, stale tasks, real work percentages, main-thread Qt updates, old button factories removed and single Enter dispatch. Updated old opening test to use the new working menu. Real grass-deck cached report and live conditional Teal-to-Lillie path rendered at five sizes with Qt100/125/150% scales; default statistics and independent path controls retained. Full20-trial original statistics match3.0 after only version normalization. Native3.1 statistics exactly match source; native loaded/recalculated path exactly matches complete source session including posterior weights, events, history, six policies and RNG state. All packaged modules match final source; native Windows startup verified. Native rendering is actual Qt widget output; OS-wide DPI/font/monitor combinations remain a manual verification limit. Approximate beliefs, heuristic continuation policies, bounded branch enumeration, version-specific path files and unsupported effects remain explicit.
+
+3.2 — 2026-12-06: Full391 tests passed in232.62s. Four new regression tests first reproduced the remaining toolbar and four non-dispatching turn actions. After correction verified no QToolBar exists after refresh/theme changes; File import, Analysis recalculate and Edit undo menu actions remain functional; all five practice-menu actions dispatch exactly once. Real game test covers opening, rejection of starting without an Active Basic, placement, turn1 natural draw, manual draw, prize take/reveal, turn2, and card conservation. Official sample-deck GUI smoke and screenshots passed. 3.1 path files load under3.2; complete recalculated paths and original20-trial statistics match3.1 after only version normalization. Native3.2 results match source for both full statistics and migrated3.1 paths. Packaged modules match final source; independent Windows startup verified. No probability or card-rule change.
 

@@ -49,7 +49,7 @@ def test_first_condition_can_be_deleted_without_manual_selection(tmp_path):
     w.report = {'stale':True}
     delete_row(w,0)
     assert w.targets == [] and w.target_list.count() == 0
-    assert w.report is None
+    assert w.analysis_stale and w.report is not None
     add_condition(w,RIOLU)
     w.target_list.setCurrentRow(-1)
     w.remove_target()
@@ -82,7 +82,7 @@ def test_import_and_battle_are_separate_pages(tmp_path):
     assert w.deck_tab == 0 and w.battle_tab == 1
     assert w.tabs.currentIndex() == w.deck_tab
     assert w.deck_page.isAncestorOf(w.website_input)
-    assert w.deck_page.isAncestorOf(w.table)
+    assert w.deck_page.isAncestorOf(w.desktop_layout.deck_list) and w.battle_page.isAncestorOf(w.table)
     assert not w.battle_page.isAncestorOf(w.website_input)
     assert w.battle_page.isAncestorOf(w.battlefield_view)
     titles = {button.text() for button in w.battle_page.findChildren(QPushButton)}
@@ -160,14 +160,12 @@ def test_effect_analysis_worker_and_manual_context(tmp_path):
     assert w.report['result']['targets'][0]['methods'][1]['probability'] == 1
     assert '不使用喵喵ex' in w.results.toPlainText()
     assert '下回合開始、尚未抽牌' in w.results.toPlainText()
-    assert '95%' in w.details_view.toPlainText()
-    assert '寶可平板' in w.paths_view.toPlainText()
-    assert w.result_tabs.tabText(2) == '操作步驟'
-    assert w.result_tabs.tabText(1) == '搭配使用'
-    assert w.result_tabs.tabText(w.result_tabs.count()-1) == '規則說明'
-    assert w.result_tabs.tabText(5)=='順序比較'
+    assert '95%' in w.desktop_layout.statistics.advanced.toPlainText()
+    assert '寶可平板' in w.desktop_layout.strategy_steps.toPlainText()
+    assert w.desktop_layout.statistics.rules_fold.button.text()=='分析說明與限制'
+    assert not hasattr(w,'result_tabs')
     assert not hasattr(w,'branch_view')
-    assert '啟發式' not in w.paths_view.toPlainText()
+    assert '啟發式' not in w.desktop_layout.strategy_steps.toPlainText()
     assert '最佳策略' in w.analysis_rules_view.toPlainText()
     assert w.report['result']['targets'][0]['methods'][1]['examples']
     assert w.report['effect_support'] == 'typed-held-or-used-orders-4'
@@ -175,8 +173,8 @@ def test_effect_analysis_worker_and_manual_context(tmp_path):
     assert w.report['result']['next_turn_draws'] == 0
     assert not w.report['result']['next_turn_actions']
     w.mode.setCurrentIndex(1)
-    assert w.report is None and '請重新計算' in w.paths_view.toPlainText()
-    assert not w.analysis_rules_view.toPlainText()
+    assert w.analysis_stale and w.report is not None and '過期' in w.desktop_layout.conditions.heading.text()
+    assert w.analysis_rules_view.toPlainText()  # old snapshot and rules are preserved
     w.close()
     app.processEvents()
 

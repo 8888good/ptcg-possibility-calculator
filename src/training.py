@@ -49,6 +49,7 @@ def log(state, message):
 
 
 def shuffle_deck(state):
+    state.training.pop('_path_order',None)
     state.training['rng_step'] += 1
     rng = random.Random(f'{state.training["seed"]}:{state.training["rng_step"]}')
     from .goal_progress import shuffle
@@ -88,6 +89,8 @@ def deal_opening(state, seed=None, first_player=True):
 
 def draw_into_hand(state, count):
     integer(count)
+    from .path_randomness import prepare
+    prepare(state,count)
     from .goal_progress import ensure,move
     ensure(state)
     cards = state.training['deck_order'][:count]
@@ -147,6 +150,9 @@ def begin_turn(state):
 def take_prize(state):
     require_training(state)
     new = state.clone()
+    if new.training['prizes']:
+        from .path_randomness import prepare
+        prepare(new,1,'prize')
     new.training.pop('bench_trigger', None)
     from .goal_progress import ensure,move
     ensure(new)

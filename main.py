@@ -11,6 +11,9 @@ ROOT = Path(__file__).resolve().parent
 def main():
     parser = argparse.ArgumentParser(description='PTCG H/I/J 抽牌機率分析')
     parser.add_argument('--state', help='牌局 JSON')
+    parser.add_argument('--path-session',help='載入假設路徑JSON並重算目前節點；與GUI共用相同引擎')
+    parser.add_argument('--path-output',type=Path,help='事件分析同時匯出共用互動路徑，不另跑一次模擬')
+    parser.add_argument('--node-state-limit',type=int,default=256,help='每個互動節點獨立保留的卡況上限')
     parser.add_argument('--import-deck', help='從台灣官方網站匯入牌組代碼或網址')
     parser.add_argument('--output', type=Path, help='命令列匯入的 JSON 輸出路徑')
     parser.add_argument('--target', action='append', default=[], help='版本 ID；重複指定代表 AND')
@@ -31,6 +34,18 @@ def main():
     parser.add_argument('--self-check', action='store_true', help='啟動介面後自動關閉，供封裝驗證')
     parser.add_argument('--screenshot', type=Path, help='供 self-check 儲存介面截圖')
     args = parser.parse_args()
+    if args.path_session:
+        from src.interactive_path import PathSession
+        try:
+            session=PathSession.from_dict(json.loads(Path(args.path_session).read_text(encoding='utf-8-sig')))
+            session.evaluate(args.samples)
+            body=json.dumps(session.to_dict(),ensure_ascii=False,indent=2)
+            if args.output:args.output.write_text(body,encoding='utf-8')
+            elif sys.stdout:print(body)
+            return 0
+        except (ValueError,OSError,TypeError,KeyError,TimeoutError) as exc:
+            if args.output:args.output.write_text(json.dumps({'error':str(exc)},ensure_ascii=False),encoding='utf-8')
+            return 2
     if args.import_deck:
         from src.website import import_website
         try:
@@ -65,9 +80,11 @@ def main():
                     context['turn']=args.turn
                 if args.first_player is not None:context['first_player']=args.first_player
                 if args.typed:
-                    from src.typed_probability import analyze_typed
-                    result=analyze_typed(state,targets,samples=args.samples,context=context,statistics_mode=args.statistics_mode,
+                    from src.shared_analysis import analyze as analyze_shared
+                    artifact=analyze_shared(state,targets,particle_limit=args.node_state_limit,samples=args.samples,context=context,statistics_mode=args.statistics_mode,
                         opponent_scenario=args.opponent_scenario,prize_draws=args.prize_draws)
+                    result=artifact.probability_report
+                    if args.path_output:args.path_output.write_text(json.dumps(artifact.path_session.to_dict(),ensure_ascii=False),encoding='utf-8')
                 else:result = analyze_acquisition(state, targets, samples=args.samples,context=context)
             else:
                 result = analyze(state, targets, args.draws, args.next_extra)

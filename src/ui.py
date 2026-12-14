@@ -2,9 +2,10 @@ import json
 import copy
 import threading
 import os
+import uuid
 from dataclasses import asdict, replace
 from pathlib import Path
-from PySide6.QtCore import Qt, QObject, QThread, Signal, QSize
+from PySide6.QtCore import Qt, QObject, QThread, Signal, QSize,Slot
 from PySide6.QtGui import QFontDatabase, QPixmap
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QTabWidget, QTableWidget, QTableWidgetItem, QSpinBox, QComboBox,
@@ -15,10 +16,6 @@ from .auto_support import support_rows,summary_text,support_html
 from .importers import import_text, export_csv
 from .probability import Target
 from .acquisition_probability import analyze_acquisition
-from .acquisition_presentation import summary as holding_summary, instructions as holding_instructions, details as holding_details, rules as analysis_rules
-from .holding_presentation import summary as combined_summary
-from .sequence_presentation import summary as sequence_summary, text as sequence_text
-from .order_presentation import summary as order_summary
 from .deck_counts_ui import DeckCountsDialog
 from .version import APP_VERSION
 from .storage import Repository
@@ -30,42 +27,7 @@ from .models import BOARD_SLOTS
 from .card_access import category
 from . import typed_presentation
 
-STYLE = '''
-QWidget {font-family: "Microsoft JhengHei", "Segoe UI"; font-size: 14px; color: #dfebf8; background: #111b2b;}
-QMainWindow, QDialog {background: #111b2b;}
-QLabel#title {font-size: 24px; font-weight: bold; color: #ffffff;}
-QLabel#sub {color: #9fb3cc;}
-QLabel#metrics {background: #1c3049; padding: 10px; border-radius: 8px; font-size: 16px; color: #8ee4db;}
-QPushButton {background: #243b56; border: 1px solid #37516c; border-radius: 5px; padding: 8px 13px;}
-QPushButton:hover {background: #365571;}
-QPushButton:disabled {color: #6a7c90;}
-QPushButton#primary {background: #197d79; color: white; border: 0; font-weight: bold;}
-QLineEdit, QTextEdit, QSpinBox, QComboBox, QListWidget, QTableWidget {background: #17263a; border: 1px solid #34465e; padding: 5px; selection-background-color: #246965;}
-QHeaderView::section {background: #243950; padding: 7px; border: 0; color: #b8cce1;}
-QTabBar::tab {padding: 12px 22px; background: #17263a;}
-QTabBar::tab:selected {background: #245251; color: #a7f5e6;}
-QTabWidget::pane {border: 0;}
-QGroupBox {border: 1px solid #34465e; border-radius: 6px; margin-top: 18px; padding-top: 18px;}
-QGroupBox::title {subcontrol-origin: margin; padding: 0 6px;}
-QWidget#playmat {background: #102f36; border-radius: 12px;}
-QFrame#playArea {background: #153a43; border: 1px solid #34747b; border-radius: 9px;}
-QFrame#prizeArea {background: #263447; border: 1px solid #66658c; border-radius: 9px;}
-QFrame#handArea {background: #1a3047; border: 1px solid #3b6688; border-radius: 9px;}
-QFrame#handCard {background: #213f55; border: 1px solid #52778d; border-radius: 7px;}
-QLabel#areaTitle {background: transparent; color: #a4e8df; font-size: 15px; font-weight: bold;}
-QLabel#emptyArea {background: transparent; color: #6e9b9e;}
-QLabel#handTotal {color: #a3f3de; font-size: 19px; font-weight: bold;}
-QLabel#deckStack {background: #234d68; border: 2px solid #6a95ad; border-radius: 8px; font-size: 18px; font-weight: bold; padding: 8px;}
-QLabel#prizeFaces {background: transparent; color: #b6b0e4; font-size: 17px;}
-QFrame#prizeArea QLabel {background: transparent;}
-QLabel#cardVersion {background: transparent; color: #99b9cf; font-size: 11px;}
-QPushButton#fieldCard {background: #235361; border: 0; padding: 6px; font-size: 13px;}
-QPushButton#handCardName {background: transparent; border: 0; font-weight: bold; padding: 1px;}
-QPushButton#emptyHand {background: #243e56; border: 1px dashed #60859e; padding: 24px; color: #bfd6e9;}
-QFrame#useZone {background: #3b3652; border: 2px dashed #8d7bb2; border-radius: 9px;}
-QFrame#useZone QLabel {background: transparent; color: #d5c7ed; font-size: 12px;}
-QFrame[dropActive="true"] {border: 2px solid #9ef5ce; background: #285c58;}
-'''
+from .design_tokens import DARK as STYLE
 
 
 def button(text, callback, primary=False):
@@ -133,28 +95,40 @@ class CardDialog(QDialog):
 class Worker(QObject):
     done = Signal(object)
     error = Signal(str)
+    progress = Signal(object)
+    result_ready=Signal(str,object)
+    failure_ready=Signal(str,str)
 
     def __init__(self, state, targets, current, extra, mode, effects=False, samples=1000, context=None,
-                 typed=False,statistics_mode='first',opponent_scenario='none',prize_draws=0):
+                 typed=False,statistics_mode='first',opponent_scenario='none',prize_draws=0,particle_limit=256):
         super().__init__()
         self.args = (state, targets, current, extra, mode)
         self.effects, self.samples, self.context = effects, samples, context
         self.typed=typed;self.statistics_mode=statistics_mode;self.opponent_scenario=opponent_scenario;self.prize_draws=prize_draws
         self.cancel_event = threading.Event()
+        self.analysis_id=uuid.uuid4().hex
+        self.particle_limit=particle_limit
 
     def run(self):
+        from .analysis_progress import ProgressReporter,reporting
         try:
-            state, targets, _, _, mode = self.args
-            if self.typed:
-                from .typed_probability import analyze_typed
-                result=analyze_typed(state,targets,mode=mode,samples=self.samples,context=self.context,
-                                     cancel=self.cancel_event.is_set,statistics_mode=self.statistics_mode,
-                                     opponent_scenario=self.opponent_scenario,prize_draws=self.prize_draws)
-            else:
-                result=analyze_acquisition(state, targets, mode=mode, effects=self.effects,
-                                          samples=self.samples, context=self.context, cancel=self.cancel_event.is_set)
+            reporter=ProgressReporter(self.analysis_id,self.progress.emit)
+            with reporting(reporter):
+                reporter('驗證牌組與遊戲狀態')
+                state, targets, _, _, mode = self.args
+                if self.typed:
+                    from .shared_analysis import analyze
+                    result=analyze(state,targets,analysis_id=self.analysis_id,particle_limit=self.particle_limit,input_snapshot=getattr(self,'input_snapshot',None),mode=mode,samples=self.samples,context=self.context,
+                                         cancel=self.cancel_event.is_set,statistics_mode=self.statistics_mode,
+                                         opponent_scenario=self.opponent_scenario,prize_draws=self.prize_draws)
+                else:
+                    result=analyze_acquisition(state, targets, mode=mode, effects=self.effects,
+                                              samples=self.samples, context=self.context, cancel=self.cancel_event.is_set)
+                reporter('整理完成，準備更新畫面')
+            self.result_ready.emit(self.analysis_id,result)
             self.done.emit(result)
         except Exception as exc:
+            self.failure_ready.emit(self.analysis_id,str(exc))
             self.error.emit(str(exc))
 
 
@@ -193,6 +167,7 @@ class MainWindow(QMainWindow):
         self.report = None
         self.refreshing = False
         self.busy = False
+        self.active_analysis_id=None
         self.status = QLabel('準備就緒。')
         self.status.setWordWrap(True)
         self.cancel = button('取消目前工作', self.cancel_analysis)
@@ -222,9 +197,13 @@ class MainWindow(QMainWindow):
 
         from .desktop_layout import install
         install(self)
+        from .wheel_scroll import install as install_wheel
+        install_wheel()
+        self.analysis_result=None
 
     def show_error(self, exc):
         from .display_formatters import error_text
+        self.last_debug_error=str(exc)
         QMessageBox.warning(self, '請檢查資料', error_text(exc))
 
     def commit(self, candidate):
@@ -240,16 +219,13 @@ class MainWindow(QMainWindow):
         self.refresh()
 
     def invalidate(self):
-        self.report = None
-        self.results.setPlainText('狀態或目標已變更，請重新計算。')
-        self.paths_view.setPlainText('狀態或目標已變更，請重新計算達成方式。')
-        self.details_view.clear()
-        self.combined_view.setPlainText('狀態或目標已變更，請重新計算。')
-        self.sequence_view.setPlainText('狀態或目標已變更，請重新計算具體路線。')
-        self.analysis_rules_view.clear()
-        self.order_view.clear()
+        self.analysis_stale=bool(self.report)
+        if self.active_analysis_id:
+            self.cancel_analysis();self.active_analysis_id=None
         if hasattr(self,'desktop_layout'):
-            self.desktop_layout.strategy_table.setRowCount(0);self.desktop_layout.strategy_steps.clear()
+            self.desktop_layout.conditions.stale()
+            self.desktop_layout.path_page.invalidate()
+            self.desktop_layout.strategy_conditions.setText((self.desktop_layout.conditions.snapshot.public_summary()+'\n' if self.desktop_layout.conditions.snapshot else '')+'結果過期：輸入已變更，請重新分析。')
 
     def build_battle_tab(self):
         self.battle_page = QWidget()
@@ -263,9 +239,6 @@ class MainWindow(QMainWindow):
         self.ko_button=QPushButton('上個對手回合有己方寶可夢昏厥')
         self.ko_button.setCheckable(True);self.ko_button.setObjectName('ko_condition_battle')
         self.ko_button.toggled.connect(self.set_ko_condition);toolbar.addWidget(self.ko_button)
-        for text, callback in [('儲存牌局',self.save_session),('載入牌局',self.load_session),
-                               ('匯出牌局',self.export_state),('復原',self.undo),('重做',self.redo)]:
-            toolbar.addWidget(button(text,callback))
         layout.addLayout(toolbar)
         self.battlefield_view = BattlefieldView()
         self.battlefield_view.move_requested.connect(self.move_card_dialog)
@@ -290,13 +263,6 @@ class MainWindow(QMainWindow):
         self.deck_page = page
         layout = QVBoxLayout(page)
         self.deck_tab = self.tabs.addTab(page, '01  牌組匯入與管理')
-        toolbar = QHBoxLayout()
-        for text, fn in [('開啟牌組／牌局檔', self.open_file), ('貼上牌組資料', self.paste_data),
-                         ('匯出牌組 CSV', self.export_deck), ('檢查完整牌組', self.check_deck)]:
-            toolbar.addWidget(button(text, fn))
-        toolbar.addStretch()
-        toolbar.addWidget(button('使用此牌組 → 對戰桌面', self.go_to_battle, True))
-        layout.addLayout(toolbar)
         self.deck_settings = QWidget()
         settings_layout = QVBoxLayout(self.deck_settings)
         settings_layout.setContentsMargins(0, 0, 0, 0)
@@ -305,12 +271,12 @@ class MainWindow(QMainWindow):
         self.website_input = QLineEdit()
         self.website_input.setPlaceholderText('台灣官方訓練家分享網址，或三段式牌組代碼')
         network.addWidget(self.website_input, 1)
-        network.addWidget(button('從官方網站匯入', self.import_from_website, True))
+        self.website_input.setPlaceholderText('貼上官方牌組代碼後按 Enter 匯入；亦可使用檔案選單')
+        self.website_input.returnPressed.connect(self.import_from_website)
         settings_layout.addLayout(network)
         support_row=QHBoxLayout()
         self.support_summary=QLabel();self.support_summary.setWordWrap(True)
         support_row.addWidget(self.support_summary,1)
-        support_row.addWidget(button('自動辨識結果',self.show_support_report))
         settings_layout.addLayout(support_row)
         row = QHBoxLayout()
         row.addWidget(QLabel('牌組名稱'))
@@ -337,11 +303,11 @@ class MainWindow(QMainWindow):
         management_layout.addWidget(self.table, 1)
         row = QHBoxLayout()
         for text, fn in [('新增卡牌', self.add_card), ('編輯版本／張數', self.edit_card),
-                         ('移除卡牌', self.remove_card), ('復原', self.undo), ('重做', self.redo)]:
+                         ('移除卡牌', self.remove_card)]:
             row.addWidget(button(text, fn))
         row.addStretch()
         management_layout.addLayout(row)
-        hint = QLabel('直接修改區域欄位張數；未知池 = 牌庫 + 未知獎賞。場上欄須包含附加能量、道具及進化堆疊。\n匯入時依完整卡文自動辨識；點「自動辨識結果」查看已支援、部分支援與未支援項目。手動改牌庫／獎賞會結束固定牌庫測試。')
+        hint = QLabel('直接修改區域欄位張數；未知池 = 牌庫 + 未知獎賞。場上欄須包含附加能量、道具及進化堆疊。\n匯入後可從工具→卡牌資料與辨識結果查看支援範圍。手動改牌庫／獎賞會結束固定牌庫測試。')
         hint.setWordWrap(True)
         hint.setObjectName('sub')
         management_layout.addWidget(hint)
@@ -688,7 +654,7 @@ class MainWindow(QMainWindow):
             self.thread = QThread(self)
             self.worker.moveToThread(self.thread)
             self.thread.started.connect(self.worker.run)
-            self.worker.progress.connect(self.status.setText)
+            self.worker.progress.connect(self.website_stage)
             self.worker.done.connect(self.website_done)
             self.worker.error.connect(self.website_error)
             self.worker.done.connect(self.thread.quit)
@@ -699,6 +665,7 @@ class MainWindow(QMainWindow):
             self.set_busy(True)
             self.cancel.setEnabled(True)
             self.status.setText('讀取官方牌組與卡牌標記中…')
+            self.progress_panel.begin('import');self.progress_panel.stage.setText('讀取官方牌組與卡牌標記…')
             self.thread.start()
         except ValueError as exc:
             self.show_error(exc)
@@ -709,8 +676,14 @@ class MainWindow(QMainWindow):
             return
         self.commit(state)
         self.status.setText(f'已匯入官方 60 張牌組，{len(state.deck.cards)} 個版本／能量種類。')
+        self.progress_panel.finish(True,'匯入完成 · 100%')
+
+    @Slot(str)
+    def website_stage(self,message):
+        self.status.setText(message);self.progress_panel.stage.setText(message)
 
     def website_error(self, message):
+        self.progress_panel.finish(False,'匯入未完成')
         self.status.setText('網路匯入未完成，原牌局保持不變。')
         self.show_error(message + '\n可使用 JSON／CSV／文字匯入；不會忽略範圍外卡牌。')
 
@@ -825,12 +798,16 @@ class MainWindow(QMainWindow):
         self.samples.setRange(100, 20000)
         self.samples.setSingleStep(500)
         self.samples.setValue(1000)
+        self.possible_state_limit=QSpinBox();self.possible_state_limit.setRange(1,100000);self.possible_state_limit.setValue(256)
+        self.possible_state_limit.setToolTip('限制每個分析節點最多保留的可能卡況數量，不限制所有節點的累積卡況數量。提高上限可能改善近似分析精度，但會增加運算時間及記憶體使用量。')
+        self.possible_state_limit.valueChanged.connect(lambda _:self.invalidate())
         model_row = QHBoxLayout()
         model_row.addWidget(self.analysis_model, 1)
         model_row.addWidget(QLabel('試算次數'))
         model_row.addWidget(self.samples)
         form.addRow('分析方式', model_row)
         form.addRow('各條件的關係', self.mode)
+        form.addRow('單節點卡況上限',self.possible_state_limit)
         self.mode.currentTextChanged.connect(lambda _: self.invalidate())
         right.addLayout(form)
         self.analysis_settings_toggle=QCheckBox('展開分析設定');self.analysis_settings_toggle.setChecked(True)
@@ -873,7 +850,7 @@ class MainWindow(QMainWindow):
         self.context_first.currentIndexChanged.connect(lambda _: self.invalidate())
         self.samples.valueChanged.connect(lambda _: self.invalidate())
         self.analysis_model.currentIndexChanged.connect(self.analysis_model_changed)
-        description = QLabel('設定完成後開始計算；計算規則請查看最後一個「規則說明」頁籤。')
+        description = QLabel('在機率分析頁按「開始／重新分析」；規則與限制可在結果下方展開。')
         description.setWordWrap(True)
         description.setObjectName('sub')
         self.analysis_description = description
@@ -882,34 +859,7 @@ class MainWindow(QMainWindow):
         self.analysis_ko_button.setObjectName('ko_condition_analysis');self.analysis_ko_button.toggled.connect(self.set_ko_condition)
         right.addWidget(self.analysis_ko_button)
         self.analysis_settings_toggle.toggled.connect(self.update_analysis_settings)
-        right.addWidget(button('計算達成機率並比較操作順序', self.start_analysis, True))
-        self.results = QTextEdit()
-        self.results.setReadOnly(True)
-        self.results.setPlainText('匯入完整 60 張牌組、設定牌局及關鍵卡後，即可分析。')
-        self.result_tabs = QTabWidget()
-        self.result_tabs.addTab(self.results, '機率結果')
-        self.combined_view = QTextEdit()
-        self.combined_view.setReadOnly(True)
-        self.combined_view.setPlainText('完成分析後，可在此查看抽牌、檢索及回收搭配使用的整體結果。')
-        self.result_tabs.addTab(self.combined_view, '搭配使用')
-        self.paths_view = QTextEdit()
-        self.paths_view.setReadOnly(True)
-        self.paths_view.setPlainText('完成分析後，這裡會列出達成方式與代表性步驟。')
-        self.result_tabs.addTab(self.paths_view, '操作步驟')
-        self.details_view = QTextEdit()
-        self.details_view.setReadOnly(True)
-        self.result_tabs.addTab(self.details_view, '詳細數據')
-        self.sequence_view = QTextEdit()
-        self.sequence_view.setReadOnly(True)
-        self.result_tabs.addTab(self.sequence_view, '具體路線')
-        self.analysis_rules_view = QTextEdit()
-        self.analysis_rules_view.setReadOnly(True)
-        self.order_view = QTextEdit()
-        self.order_view.setReadOnly(True)
-        self.result_tabs.addTab(self.order_view,'順序比較')
-        self.result_tabs.addTab(self.analysis_rules_view, '規則說明')
-        right.addWidget(self.result_tabs, 1)
-        right.addWidget(button('匯出分析報告 JSON', self.export_report))
+        # Result views are built once by DesktopLayout, separately from inputs.
         self.update_goal_options()
 
     def analysis_model_changed(self, *_):
@@ -917,7 +867,7 @@ class MainWindow(QMainWindow):
         self.samples.setEnabled(effects)
         self.effect_context.setVisible(effects and self.state.training is None)
         self.context_hint.setVisible(effects)
-        self.analysis_description.setText('設定完成後開始計算；計算規則請查看最後一個「規則說明」頁籤。')
+        self.analysis_description.setText('在機率分析頁按「開始／重新分析」；規則與限制可在結果下方展開。')
         self.invalidate()
         self.update_analysis_settings()
         self.update_goal_input_visibility()
@@ -1079,11 +1029,12 @@ class MainWindow(QMainWindow):
             self.invalidate()
 
     def start_analysis(self):
+        if self.busy or (self.thread and self.thread.isRunning()):return
         try:
             self.state.validate()
             if not self.targets:
                 raise ValueError('請先加入目標條件。')
-            self.snapshot = self.state.to_dict()
+            self.snapshot = copy.deepcopy(self.state.to_dict())
             self.target_snapshot = [t.to_dict() if hasattr(t,'to_dict') else {'ids':sorted(t.ids),'count':t.count} for t in self.targets]
             context = {'turn': self.context_turn.value(), 'first_player': self.context_first.currentIndex() == 1,
                        'supporter_used': self.context_supporter.isChecked(),
@@ -1097,15 +1048,24 @@ class MainWindow(QMainWindow):
             self.worker = Worker(self.state.clone(), list(self.targets), 0, 0, self.mode.currentData(),
                                  effects=self.analysis_model.currentIndex() != 1, samples=self.samples.value(), context=context,
                                  typed=self.analysis_model.currentIndex()==2,statistics_mode=self.statistics_mode.currentData(),
-                                 opponent_scenario=self.opponent_scenario.currentData(),prize_draws=self.prize_draws.value())
+                                 opponent_scenario=self.opponent_scenario.currentData(),prize_draws=self.prize_draws.value(),particle_limit=self.possible_state_limit.value())
+            from .analysis_snapshot import AnalysisInputSnapshot
+            self.pending_input_snapshot=AnalysisInputSnapshot.capture(self.state,self.targets,self.mode.currentData(),context,
+                samples=self.samples.value(),particle_limit=self.possible_state_limit.value(),
+                statistics_mode=self.statistics_mode.currentData(),opponent_scenario=self.opponent_scenario.currentData(),
+                prize_draws=self.prize_draws.value(),model=self.analysis_model.currentIndex())
+            self.worker.input_snapshot=self.pending_input_snapshot
             self.analysis_context_snapshot = context
             self.analysis_effective_context_snapshot = copy.deepcopy(effective_context)
             self.analysis_context_source_snapshot = 'training' if self.state.training is not None else 'manual'
+            job_id=self.worker.analysis_id;self.active_analysis_id=job_id
+            if hasattr(self,'desktop_layout'):self.desktop_layout.path_page.cancel_work()
             self.thread = QThread(self)
             self.worker.moveToThread(self.thread)
             self.thread.started.connect(self.worker.run)
-            self.worker.done.connect(self.analysis_done)
-            self.worker.error.connect(self.analysis_error)
+            self.worker.progress.connect(self.progress_panel.update_work)
+            self.worker.result_ready.connect(self.accept_analysis)
+            self.worker.failure_ready.connect(self.accept_analysis_error)
             self.worker.done.connect(self.thread.quit)
             self.worker.error.connect(self.thread.quit)
             self.worker.done.connect(self.worker.deleteLater)
@@ -1114,6 +1074,7 @@ class MainWindow(QMainWindow):
             self.set_busy(True)
             self.cancel.setEnabled(True)
             self.status.setText('背景機率分析中，可取消…')
+            self.progress_panel.begin(job_id)
             self.thread.start()
         except ValueError as exc:
             self.show_error(exc)
@@ -1123,10 +1084,30 @@ class MainWindow(QMainWindow):
             self.worker.cancel_event.set()
             self.status.setText('正在取消…')
 
+    @Slot(str,object)
+    def accept_analysis(self,job_id,result):
+        if job_id!=self.active_analysis_id:return
+        if self.worker.cancel_event.is_set():self.accept_analysis_error(job_id,'分析已取消。');return
+        self.progress_panel.stage.setText('更新機率統計畫面…')
+        self.analysis_done(result)
+        self.progress_panel.finish(True)
+
+    @Slot(str,str)
+    def accept_analysis_error(self,job_id,message):
+        if job_id!=self.active_analysis_id:return
+        self.analysis_error(message);self.progress_panel.finish(False,message)
+
     def analysis_done(self, result):
         if self.worker.cancel_event.is_set():
             self.analysis_error('分析已取消。')
             return
+        from .shared_analysis import AnalysisResult
+        if isinstance(result,AnalysisResult):
+            self.analysis_result=result
+            if hasattr(self,'desktop_layout'):self.desktop_layout.path_page.bind(result)
+            result=result.probability_report
+        elif hasattr(self,'desktop_layout'):
+            self.analysis_result=None;self.desktop_layout.path_page.invalidate('舊版分析保留統計功能；請選擇「依種類、目標與期限分析」以同時產生互動路徑。')
         self.report = {'app_version':APP_VERSION, 'rules_version':'mvp-basic-validation-1',
                        'state':self.snapshot, 'targets':self.target_snapshot, 'result':result,
                        'manual_context':getattr(self,'analysis_context_snapshot',None),
@@ -1134,46 +1115,21 @@ class MainWindow(QMainWindow):
                        'context_source':getattr(self,'analysis_context_source_snapshot',None),
                        'effect_support':result['method'], 'official_data_verified':all(
                            c.data_origin in {'official_page','normalized_energy'} for c in self.state.deck.cards.values())}
-        if result.get('typed_analysis'):
-            display_result={**result,'card_names':{cid:card.name for cid,card in self.state.deck.cards.items()}}
-            self.results.setHtml(typed_presentation.summary(result));self.combined_view.setHtml(typed_presentation.strategies(result))
-            self.order_view.setHtml(typed_presentation.strategies(result));self.paths_view.setPlainText(typed_presentation.steps(display_result))
-            self.details_view.setPlainText(typed_presentation.details(result));self.analysis_rules_view.setPlainText(typed_presentation.rules(result))
-            self.result_tabs.setTabVisible(1,True);self.result_tabs.setTabVisible(4,False);self.result_tabs.setTabVisible(5,True)
-            self.sequence_view.clear();self.result_tabs.setCurrentIndex(0);self.analysis_settings_toggle.setChecked(False)
-            self.status.setText('已依目標、期限與實際取得途徑完成分析；N/A表示不適用或未確認。')
-            if hasattr(self,'desktop_layout'):self.desktop_layout.analysis_ready()
-            try:self.repo.save_analysis(self.report)
-            except Exception as exc:self.status.setText(f'計算完成，但歷史儲存失敗：{exc}')
-            return
-        self.results.setHtml(holding_summary(self.state,self.targets,result))
-        self.combined_view.setHtml(combined_summary(self.state,self.targets,result['overall']))
-        self.result_tabs.setTabVisible(1,result['effects'])
-        has_route = any(r['available'] for target in result.get('targets',[]) for r in target.get('explicit_routes',[]))
-        steps = holding_instructions(result)
-        self.paths_view.setPlainText(steps)
-        self.analysis_rules_view.setPlainText(analysis_rules(result))
-        self.order_view.setHtml(order_summary(result))
-        self.details_view.setPlainText(holding_details(result))
-        self.details_view.setPlainText(self.details_view.toPlainText()+'\n\n'+sequence_text(result))
-        self.sequence_view.setHtml(sequence_summary(result))
-        self.result_tabs.setTabVisible(4,result['effects'])
-        self.result_tabs.setCurrentIndex(self.result_tabs.indexOf(self.order_view) if result['effects'] else 0)
-        self.status.setText('已依卡牌種類分開計算；支援者使用次數與上手機率分別顯示。')
-        try:
-            self.repo.save_analysis(self.report)
-        except Exception as exc:
-            self.status.setText(f'計算完成，但歷史儲存失敗：{exc}')
+        if self.analysis_result:
+            self.report.update(analysis_id=self.analysis_result.analysis_id,analysis_metadata=self.analysis_result.analysis_metadata)
+        self.analysis_stale=False
+        snapshot=getattr(self.analysis_result,'input_snapshot',None) or getattr(self,'pending_input_snapshot',None)
+        if snapshot:self.report['input_snapshot']=snapshot.to_dict()
+        self.desktop_layout.conditions.bind(snapshot)
+        self.desktop_layout.analysis_ready()
+        self.status.setText('分析完成。結果綁定上方顯示的條件；修改牌局後請重新分析。')
+        try:self.repo.save_analysis(self.report)
+        except Exception:self.status.setText('分析完成；歷史紀錄未能儲存，可由檔案選單匯出本次分析。')
 
     def analysis_error(self, message):
-        self.report = None
-        self.results.setPlainText(message)
-        self.paths_view.setPlainText('本次分析未完成，沒有可用的達成方式。\n'+message)
-        self.details_view.clear()
-        self.combined_view.clear()
-        self.sequence_view.clear()
-        self.analysis_rules_view.clear()
-        self.order_view.clear()
+        from .display_formatters import error_text
+        self.last_debug_error=message;message=error_text(message)
+        if self.report is None:self.results.setPlainText('本次分析未完成。\n'+message)
         self.status.setText(message)
 
     def analysis_finished(self):
@@ -1181,23 +1137,28 @@ class MainWindow(QMainWindow):
         self.cancel.setEnabled(False)
         self.thread.deleteLater()
         self.thread = None
+        self.active_analysis_id=None
 
     def set_busy(self, busy):
         if hasattr(self,'desktop_layout'):
             self.menuBar().setEnabled(not busy)
-            for action in self.desktop_layout.toolbar.actions():action.setEnabled(not busy)
+            self.desktop_layout.start_button.setEnabled(not busy)
+            self.desktop_layout.config_button.setEnabled(not busy)
             self.desktop_layout.cancel_action.setEnabled(busy)
+            page=self.desktop_layout.path_page
+            page.controls.setEnabled(not busy and not page.busy)
         if busy:
             if not self.busy: self.previous_tab = self.tabs.currentIndex()
             self.busy = True
             self.tabs.setCurrentIndex(self.analysis_tab)
             for i in range(self.tabs.count()): self.tabs.setTabEnabled(i, i == self.analysis_tab)
             self.analysis_content.setEnabled(False)
+            if hasattr(self,'desktop_layout'):self.desktop_layout.analysis_pages.setCurrentIndex(0)
         else:
             self.busy = False
             for i in range(self.tabs.count()): self.tabs.setTabEnabled(i, True)
             self.analysis_content.setEnabled(True)
-            self.tabs.setCurrentIndex(getattr(self, 'previous_tab', 0))
+            self.tabs.setCurrentIndex(self.analysis_tab)
 
     def export_report(self):
         if self.report is None:
@@ -1206,70 +1167,11 @@ class MainWindow(QMainWindow):
         self.write_file('匯出分析與可重現狀態', 'JSON (*.json)', json.dumps(self.report, ensure_ascii=False, indent=2))
 
     def build_help_tab(self):
-        page = QTextEdit()
-        page.setReadOnly(True)
-        page.setPlainText('''使用流程
-
-1. 在「牌組匯入與管理」開啟 JSON／CSV／TXT、貼上網站代碼或新增卡牌。完成後按「使用此牌組 → 對戰桌面」。
-2. 在「對戰桌面」按「設定手牌」，逐張調整張數後確認；手牌區會顯示總數、卡名及各卡張數。
-   戰鬥場與每格備戰限一隻寶可夢，已核對的進化鏈視為同一隻，可附能量。競技場另放。各區可按＋加入卡牌；點卡名可移動至其他區域。
-   抽到新卡可按「記錄抽牌」，或使用手牌卡塊的＋；−代表更正並移回牌庫。
-   輸入獎賞請按「設定獎賞」，已知及未知張數可一次修改。
-   舊檔中的場上卡會保留在「未定位場上卡」，可再分配到戰鬥場或備戰席。
-   原表格移到獨立的「牌組匯入與管理」頁面。
-3. 已知獎賞直接排除；未知獎賞與牌庫共同建模，不能當作已知牌庫。
-4. 在分析頁選擇卡牌、加入至少一個條件。單一條件內卡牌可互相替代；條件之間可選 AND／OR。
-5. 選「依卡牌種類分開計算抽牌／檢索」，確認回合、先後攻與已用次數，再計算。
-6. 時間是本回合操作結束後／下回合開始尚未抽牌。不加入下回合抽牌或效果。
-   結束時仍持有，或本回合已合法使用目標卡，都算成功；只曾拿到、用作棄牌代價或洗回未再取得，不算成功。
-7. 機率頁依目標卡種分開抽牌及檢索。支援者另看牌在手上且仍有支援者次數的比例。
-   莉莉艾與老大會使用支援者次數；喵喵ex及月石特性不佔支援者次數，依各自條件與已用次數判斷。
-   對手場面等外部條件依設定一律假設成立，自身先後攻、次數及代價仍檢查。
-   「搭配使用」另算整體AND／OR做法，不能把獨立條件或抽牌／檢索機率直接相加／相乘。
-   「操作步驟」依目前手牌與場面詳細列出條件分支；每次抽牌或檢索後重新選擇下一步。
-   目標湊齊就停手保留。喵喵做法不合法時標示原因，不會混入沒用喵喵的試驗。
-   「詳細數據」顯示成功數、全部試驗數、實際使用喵喵次數及前兩次試驗，不只挑成功例子。
-8. 完成後先看「順序比較」的特性優先／支援者優先兩套機率，再到「操作步驟」查看各自路線。
-   「具體路線」保留高級球找喵喵再抓支援者，或戰鬥鑼找月石再抽牌的限定步驟比較。
-   這兩條包含未知獎賞的精確風險，不假設檢索一定成功，也不追加裁判。
-9. 實際操作後先更新手牌再算。可儲存牌局或匯出JSON報告；CSV只包含牌組。
-
-
-測起手與卡牌效果
-
-選先攻／後攻後按「測起手」，程式會重新洗完整牌組抽七張；沒有基礎寶可夢就整手洗回並重抽，顯示本次重抽次數。成功後再從剩餘牌庫隨機放六張隱藏獎賞。
-先把基礎寶可夢放入戰鬥場／備戰區，再按「開始／下個回合」，會自然抽一張。訓練家卡拖到紫色使用區；場上特性直接點寶可夢旁的「特性」。每次按此按鈕代表進入下一個自己的回合，不模擬對手。
-「抽 1 張」為額外的手動練習抽牌，不會替你確認抽牌來源是否合法。取獎賞也用來記錄已發生的取獎，不代表程式判定擊倒。
-可操作卡牌：高級球、莉莉艾的決意、夜間擔架、寶可平板、戰鬥鑼、寶可夢交替。月石與喵喵ex 的特性已支援。卡文須和已核對版本相符。先攻第一回合禁用支援者，每回合限一張支援者。
-高級球先確認支付兩張代價，再顯示牌庫寶可夢；取消檢索仍保留代價並重洗牌庫。
-獎賞預設隱藏；「查看獎賞」是練習專用，公開後會改成已知獎賞，機率結果也會跟著改變。
-手動改動牌庫或獎賞組成會結束固定牌庫測試；場上移動、受支援的卡牌效果、儲存載入及復原重做會保留同一個隨機世界。
-完整牌局 JSON 含隱藏牌序與獎賞，以便重現測試。分析不預知牌序；合法檢索後會記錄已查看的完整牌庫張數，並在之後抽牌或洗回時更新，獎賞可保持蓋牌。尚未查看的牌庫不會自動填入完整張數。
-
-匯入文字格式（逗號或 Tab 分隔，UTF-8）
-card_id,name,quantity,mark,kind,set_id,number,source,ace_spec,basic_energy_type,effect_text
-
-kind 可為 basic_pokemon／pokemon／trainer／special_energy／basic_energy。
-H／I／J 須由卡面確認。基本能量使用 basic_energy，mark 留空，basic_energy_type 填能量種類。
-不含版本及標記的普通卡名清單暫時不能自動解析。不得臆測版本或建立不存在的卡。
-
-範圍與限制
-
-可貼上台灣官方訓練家網址或三段牌組代碼。程式只抓取該副牌組所需版本，讀取官方卡文與 H／I／J 標記。
-官方資料保留來源與讀取時間，合格卡牌快取七日。基本能量轉為種類／張數資料，不收錄舊版能量印刷資訊。
-JSON／CSV／手動資料可由使用者提供；其來源欄不代表自動核驗。修改卡牌資料會重設為使用者提供。
-H／I／J 是產品收錄白名單，不保證符合指定日期／地區的正式賽制。
-基本驗證僅涵蓋一般同名四張限制、手動標記的 ACE SPEC、基礎寶可夢、60 張與數量守恆；特殊卡文例外尚未支援。
-對戰桌面支援位置與各席位卡牌數量；同一席位可記錄寶可夢、進化堆疊、能量與道具。
-尚未建模傷害、進化合法性及各張卡的附加關係；場面移動是手動記錄，不代表行動已通過規則引擎。
-未知獎賞採均勻分配模型。若已透過檢索獲得完整牌庫組成，請把確認的獎賞內容輸入已知獎賞後再分析。
-手牌可拖到場上；訓練家卡或場上特性可拖到紫色使用區。底部狀態列已移除，背景工作狀態與取消按鈕放在分析頁。火箭隊的監視塔會阻止已支援的無屬性特性。其餘卡牌效果、招式傷害、全排列最佳策略、對手模擬與已知牌頂／底等部分資訊模型仍未支援。
-目前僅支援台灣官方訓練家牌組頁，不支援日本或其他網站的牌組代碼。
-結果是指定假設下的上手機率，不是獲勝機率。正式賽事使用須依主辦方規定。
-''')
-        self.tabs.addTab(page, '04  使用說明與支援範圍')
+        self.help_text='PTCG 牌組機率研究室 3.5\n\n1. 牌組管理：貼上官方代碼按 Enter，或由「檔案 → 匯入」開啟 JSON／CSV／文字牌組、牌局；此頁可搜尋、編輯數量並選取卡牌查看卡文。\n2. 牌局設定：展開手牌、回合、戰鬥場、獎賞、資源等區段。測起手先抽合法7張（含基礎寶可夢），再隨機設6張隱藏獎賞。測起手後仍須配置戰鬥場，再從「回合與抽牌」開始回合。\n3. 在牌局設定下方選擇關鍵卡、數量、目標行為、期限並加入條件。多版本／替代卡是條件內的 OR；條件間可選全部（AND）或任一（OR），目前沒有巢狀條件編輯器。\n4. 前往機率分析，按開始／重新分析或 F5。一次分析同時產生統計、互動路徑與推薦策略；切換頁面不重算。\n5. 上方「本次分析條件」永遠對應原輸入快照。完整牌局可展開；修改輸入後保留舊結果並標示過期，重新分析成功後三個結果視圖同步替換。\n6. 統計主數值為所選策略的指定條件成功率，不能將個別卡牌機率相乘或把重疊路線相加。各卡牌使用自己的期限；支援者的上手、可用與已用分開。\n7. 互動路徑按目前階段依序確認棄牌、查看範圍、選牌或抽牌結果。高級球先支付恰好2張額外手牌才查看牌庫，另一張高級球可作代價。未完成效果不得插入其他動作。\n8. 底部確認與返回固定顯示。小視窗的路徑歷史／分支摘要可展開，中央優先保留目前操作。路徑操作選單可補算、比較、存讀、設定已知牌頂／底端及重新分析。\n9. 單節點上限先對真正等價卡況合併權重，仍超出才加權抽樣；不取前N個，不把遺漏質量算成失敗。「進階運算資訊」顯示實際數量、壓縮與快取。\n10. 未被近似樣本涵蓋的合法觀察會嘗試從原始聯合分布補算；無法取得足夠相容卡況時保持未完成，並不宣稱機率為0。\n\n本回合結束後停止；「下回合開始」是重設限制後、自然抽牌前。下回合結束／累積範圍才包含下一張自然抽牌及下回合行動。未分析、不適用、未支援、0與近似分開判讀；小於顯示精度的正值顯示 <0.1%。\n\n卡牌限 H／I／J 與基本能量；辨識與支援範圍由工具選單查詢。卡文未知、招式及完整對手回合不推定成功。機率是所選公開資訊策略與規則條件的估計，並非全域最佳解或比賽勝率。滾輪捲動畫面，數值用按鈕或鍵盤調整。\n'
 
     def closeEvent(self, event):
+        if hasattr(self,'desktop_layout') and self.desktop_layout.path_page.busy:
+            self.desktop_layout.path_page.cancel_work();self.status.setText('請等待分支分析取消後再關閉。');event.ignore();return
         if self.thread and self.thread.isRunning():
             self.cancel_analysis()
             self.status.setText('請等待分析取消後再關閉。')

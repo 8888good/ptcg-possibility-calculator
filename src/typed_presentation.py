@@ -85,7 +85,8 @@ def summary(result):
         body+=_table([(escape(label),percent(breakdown.get(key))) for key,label in _metrics(target)])
         stages=[]
         for deadline,report in _deadlines(target).items():
-            stages.append((escape(HORIZONS.get(deadline,deadline)),percent(report.get('total_acquisition')),percent(report.get('successfully_played')),percent(report.get('goal_success'))))
+            render=lambda key:'未分析' if report.get('analyzed') is False else percent(report.get(key))
+            stages.append((escape(HORIZONS.get(deadline,deadline)),render('total_acquisition'),render('successfully_played'),render('goal_success')))
         if stages:body+='<p>分回合結果</p>'+_table(stages,('期限','綜合上手','成功使用','目標達成'))
         methods=target.get('first_methods' if mode=='first' else 'ever_methods',{})
         methods_title=('至少取得1張時的首次途徑（另見下方湊齊需求的途徑）' if mode=='first' and target.get('count',1)>1 else '展開取得途徑')
@@ -94,7 +95,7 @@ def summary(result):
         if target.get('count',1)>1 and completion:body+='<p>湊齊需求張數時的最後取得途徑</p>'+_table([(escape(METHODS.get(key,key)),percent(prob)) for key,prob in completion.items()])
         limits=target.get('limitations',[])
         if limits:body+='<p style="color:#e8c98f;">'+escape('；'.join(map(str,limits)))+'</p>'
-    body+='<p>本回合失敗的條件下，下回合目標達成：'+percent(conditional)+'</p>'
+    body+='<p>本回合失敗的條件下，下回合目標達成：'+('未分析' if 'analyzed_deadlines' in result and 'next_turn_end' not in result['analyzed_deadlines'] else percent(conditional))+'</p>'
     return _document(body)
 
 
@@ -110,11 +111,25 @@ def strategies(result):
         rows=[]
         for key,label in _metrics(target):
             rows.append((escape(label),*[percent(_breakdown(item.get('targets',[])[index]).get(key)) if len(item.get('targets',[]))>index else 'N/A' for item in entries]))
-        rows.append(('下回合成功使用',*[percent((_deadlines(item['targets'][index]).get('next_turn_end',{}) or {}).get('successfully_played')) if len(item.get('targets',[]))>index else 'N/A' for item in entries]))
-        rows.append(('截至下回合累積成功使用',*[percent((_deadlines(item['targets'][index]).get('cumulative',{}) or {}).get('successfully_played')) if len(item.get('targets',[]))>index else 'N/A' for item in entries]))
+        def period(item,horizon):
+            if len(item.get('targets',[]))<=index:return 'N/A'
+            data=_deadlines(item['targets'][index]).get(horizon,{}) or {}
+            return '未分析' if data.get('analyzed') is False else percent(data.get('successfully_played'))
+        rows.append(('下回合成功使用',*[period(item,'next_turn_end') for item in entries]))
+        rows.append(('截至下回合累積成功使用',*[period(item,'cumulative') for item in entries]))
         body+=_table(rows,('指標',*[f'做法 {i+1}' for i in range(len(entries))]))
     return _document(body)
 
+
+def validate_event_horizon(result,events):
+    boundary=result.get('analysis_horizon');initial=result.get('initial_turn')
+    if boundary is None or initial is None:return
+    last=initial if boundary=='current_turn' else initial+1
+    for event in events:
+        if not isinstance(event,dict) or not isinstance(event.get('turn'),int):continue
+        if event['turn']>last:raise ValueError('策略紀錄超出分析期限，請重新分析；未發布越界步驟。')
+        if boundary=='next_turn_start' and event['turn']>initial and event.get('kind') not in {'TurnStarted','TargetCompleted'}:
+            raise ValueError('下回合開始（抽牌前）的紀錄包含後續行動，請重新分析。')
 
 def event_steps(events,names,target_ids):
     groups=OrderedDict()
@@ -170,6 +185,7 @@ def steps(result):
             success=example.get('success')
             lines.append(f'範例 {i}（'+('目標達成' if success is True else '未達成目標' if success is False else '部分條件未確認')+'）')
             events=example.get('steps',example.get('events',[]))
+            validate_event_horizon(result,events)
             if 'events' in example and 'steps' not in example:
                 lines.extend(event_steps(events,names,target_ids));lines.append('');continue
             for step in events:
