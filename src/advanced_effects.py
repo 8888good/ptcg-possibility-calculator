@@ -36,6 +36,9 @@ def profile(card):
 
 
 def ability_key(card):
+    from .zone_effects import spec
+    s=spec(card)
+    if s and s['zone']=='ability':return s['key']
     if card.name == '月石' and normalized(card.effect_text) == normalized(MOON_TEXT):
         return 'moon_cycle'
     if card.name == '喵喵ex' and normalized(card.effect_text) == normalized(MEOW_TEXT):
@@ -99,7 +102,7 @@ def apply_extra_effect(state, cid, target=None, defer_search=False):
         if target not in search_targets(state, key) or not top_pokemon(state, 'active'):
             raise ValueError('請選擇有寶可夢的備戰席，且戰鬥場必須有寶可夢。')
         new.battlefield['active'], new.battlefield[target] = new.battlefield[target], new.battlefield['active']
-        for field in ('entered_turn', 'evolved_turn'):
+        for field in ('entered_turn', 'evolved_turn','ability_source_tokens'):
             table = new.training.setdefault(field, {})
             a, b = table.pop('active', None), table.pop(target, None)
             if b is not None: table['active'] = b
@@ -174,6 +177,7 @@ def play_hand_to_slot(state, cid, slot):
         nt.pop('bench_trigger', None)
         if card.kind == 'basic_pokemon':
             nt.setdefault('entered_turn', {})[slot] = turn
+            if nt.get('last_moved_tokens'):nt.setdefault('ability_source_tokens',{})[slot]=nt['last_moved_tokens'][0]
             if turn and slot.startswith('bench') and ability_key(card) == 'meow_catch' and not nt.get('abilities_used', {}).get('killer') and not blocked(new, cid):
                 nt['bench_trigger'] = {'cid':cid, 'slot':slot, 'turn':turn}
         if card.kind == 'pokemon': nt.setdefault('evolved_turn', {})[slot] = turn
@@ -188,13 +192,16 @@ def ability_sources(state):
     return [(slot, top_pokemon(state, slot)) for slot in field_slots(state) if ability_key(state.deck.cards[top_pokemon(state, slot)])]
 
 
-def use_ability(state, slot, energy=None):
+def use_ability(state, slot, energy=None,destination=None):
     core.require_training(state)
     if not state.training['turn']: raise ValueError('準備階段不能使用此特性。')
     cid = top_pokemon(state, slot) if slot in BOARD_SLOTS else None
     if not cid or not ability_key(state.deck.cards[cid]): raise ValueError('此位置沒有已支援特性的寶可夢。')
     if blocked(state, cid): raise ValueError('火箭隊的監視塔使無屬性寶可夢失去特性。')
     key = ability_key(state.deck.cards[cid])
+    if key in {'teal_dance','flip_script','syrup_supply'}:
+        from .zone_effects import use_zone_ability
+        return use_zone_ability(state,slot,energy,destination)
     used = state.training.get('abilities_used', {})
     new = state.clone()
     nt = new.training

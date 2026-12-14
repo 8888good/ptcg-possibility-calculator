@@ -13,7 +13,7 @@ from .training import eligible_targets, finish_ultra_search
 from .achievement import action_step, successful_route
 from .card_access import category, supporter_slot
 
-METHOD_VERSION = 'held-or-used-paired-orders-3'
+METHOD_VERSION = 'held-or-used-paired-orders-4'
 CHECKPOINT = '本回合操作結束後／下回合開始、尚未抽牌'
 COMMON_INSTRUCTIONS = [
     '每次操作後檢查手牌：目標已全部符合（或任一符合，依左側設定）就停止，保留手牌。',
@@ -132,6 +132,12 @@ def analyze_holding(state, targets, mode='AND', cancel=None, samples=1000,
     rng = random.Random(seed)
     from .order_comparison import ORDERS,stats,record,finish
     reports={plan['id']:[stats(order,title) for order,title in ORDERS] for plan in plans}
+    reports[yes['id']]=[]
+    for entry,entry_title in (('meow_first','先取得喵喵ex'),('draw_first','先建立抽牌來源')):
+        for order,title in ORDERS:
+            report=stats(entry+':'+order,entry_title+'；'+title)
+            report.update(action_order=order,entry_priority=entry)
+            reports[yes['id']].append(report)
     differences={plan['id']:[] for plan in plans}
     for _ in range(samples):
         if cancel and cancel():
@@ -145,10 +151,11 @@ def analyze_holding(state, targets, mode='AND', cancel=None, samples=1000,
                 world,trace=sampled.clone(),[]
                 policy.allow_meow=plan is yes
                 policy.require_meow=plan is yes
-                policy.order=report['order']
+                policy.order=report.get('action_order',report['order'])
+                policy.entry_priority=report.get('entry_priority','draw_first')
                 world,_,cap=policy.run(world,cancel,trace)
                 outcomes.append(record(report,sampled,world,trace,cap,targets,mode,require_meow=plan is yes))
-            differences[plan['id']].append(outcomes[0]-outcomes[1])
+            differences[plan['id']].append(outcomes if plan is yes else outcomes[0]-outcomes[1])
     for plan in plans:
         selected,_=finish(reports[plan['id']],differences[plan['id']])
         plan.update(selected)
@@ -159,4 +166,4 @@ def analyze_holding(state, targets, mode='AND', cancel=None, samples=1000,
             'plans':plans,'samples':samples,'seed':seed,'warnings':list(dict.fromkeys(policy.warnings)),
             'supporter_goals':supporter_goals,
             'unsupported':unsupported,
-            'assumptions':'成功為結束時仍持有或本回合已合法打出目標卡，以實體副本去重；只曾拿到、支付棄牌代價或洗回未再取得不算。分別模擬特性優先與支援者優先，從同一抽樣牌局開始，完整比較兩套策略後再選估計較高者；不是逐次挑成功結果。對手場面等外部使用條件依使用者要求一律視為成立，自身回合、次數與代價仍檢查。不加入下回合抽牌、效果或對手行動。仍非所有操作排列的最佳策略搜尋。'}
+            'assumptions':'成功為結束時仍持有或本回合已合法打出目標卡，以實體副本去重；只曾拿到、支付棄牌代價或洗回未再取得不算。分別模擬特性優先與支援者優先；使用喵喵時再比較先取得喵喵及先建立抽牌來源。每種做法從同一抽樣牌局開始，完整試算全部試驗後才選估計較高者，不逐次挑成功結果；重複操作以執行紀錄合併。對手場面等外部使用條件依使用者要求一律視為成立，自身回合、次數與代價仍檢查。不加入下回合抽牌、效果或對手行動。仍非所有操作排列的最佳策略搜尋。'}

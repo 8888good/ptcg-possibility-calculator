@@ -1,0 +1,74 @@
+{
+  "蜜集大蛇ex": {
+    "key": "syrup_supply",
+    "count": 0,
+    "zone": "ability",
+    "supporter": false,
+    "text": "在自己的回合時可使用1次。從自己的手牌選擇1張「基本【草】能量」卡，附於自己的寶可夢身上。然後，將附上那張卡的寶可夢恢復「30」HP。\n增加自己的所有寶可夢身上附加的【草】能量的數量×30點傷害。",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/10907/",
+    "label": "每隻每回合從手牌附草能量到己方寶可夢（不處理恢復HP）"
+  },
+  "厄鬼椪 碧草面具ex": {
+    "key": "teal_dance",
+    "count": 1,
+    "zone": "ability",
+    "supporter": false,
+    "text": "只要這隻寶可夢在備戰區，不會受到招式的傷害。\n在自己的回合時可使用1次。從自己的手牌選擇1張「基本【草】能量」卡，附於這隻寶可夢身上。然後，從自己的牌庫抽出1張卡。\n增加雙方的戰鬥寶可夢身上附加的能量的數量×30點傷害。",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/14677/",
+    "label": "每隻每回合附草能量後抽1張"
+  },
+  "吉雉雞ex": {
+    "key": "flip_script",
+    "count": 3,
+    "zone": "ability",
+    "supporter": false,
+    "text": "在上個對手的回合，若自己的寶可夢【昏厥】了，則在自己的回合時可使用1次。從自己的牌庫抽出3張卡。在這個回合，若已經使出了其他的「扭轉乾坤」，則這個特性無法使用。\n對手的1隻寶可夢受到100點傷害。[在備戰區不計算弱點・抵抗力。]",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/14774/",
+    "label": "己方上回合昏厥條件，共享每回合抽3張"
+  },
+  "捕蟲組合": {
+    "key": "zone_bug",
+    "count": 2,
+    "zone": "deck_top",
+    "supporter": false,
+    "text": "查看自己的牌庫上方7張卡，從其中選擇【草】寶可夢卡與「基本【草】能量」卡合計最多2張，在給對手看過後加入手牌。將剩餘卡放回牌庫並重洗。",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/11675/",
+    "label": "查看上方7張，選最多2張草寶可夢／基本草能量"
+  },
+  "能量回收": {
+    "key": "zone_energy",
+    "count": 2,
+    "zone": "discard",
+    "supporter": false,
+    "text": "從自己的棄牌區選擇最多2張基本能量卡，在給對手看過後加入手牌。",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/17107/",
+    "label": "回收最多2張基本能量"
+  },
+  "不公印章": {
+    "key": "zone_stamp",
+    "count": 5,
+    "zone": "shuffle_draw",
+    "supporter": false,
+    "text": "這張卡必須在上個對手的回合自己的寶可夢【昏厥】了才可使用。 雙方玩家各自將手牌全部放回牌庫並重洗。然後，從牌庫抽卡，自己抽出5張，對手抽出2張。",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/14115/",
+    "label": "己方上回合昏厥條件，自己洗手抽5張"
+  },
+  "小光": {
+    "key": "zone_dawn",
+    "count": 3,
+    "zone": "deck",
+    "supporter": true,
+    "text": "從自己的牌庫選擇「【基礎】寶可夢」卡「【1階進化】寶可夢」卡「【2階進化】寶可夢」卡各一張，在給對手看過後加入手牌。並且重洗牌庫。",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/18565/",
+    "label": "基礎／1階／2階各檢索最多1張"
+  },
+  "水蓮的照顧": {
+    "key": "zone_lana",
+    "count": 3,
+    "zone": "discard",
+    "supporter": true,
+    "text": "從自己的棄牌區選擇寶可夢卡（「擁有規則的寶可夢」除外）與基本能量卡合計最多3張，在給對手看過後加入手牌。",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/11693/",
+    "label": "回收最多3張非規則寶可夢／基本能量"
+  }
+}

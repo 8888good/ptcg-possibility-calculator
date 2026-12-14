@@ -8,6 +8,7 @@ from collections import defaultdict
 from math import comb
 from fractions import Fraction
 from .models import GameState, integer
+from .analysis_models import TargetGoal, TargetHorizon
 
 
 def choose(n, k):
@@ -27,6 +28,24 @@ def hypergeometric(n, k, draws, minimum=1):
 class Target:
     ids: frozenset[str]
     count: int = 1
+    goal: TargetGoal = TargetGoal.ACQUIRE
+    horizon: TargetHorizon = TargetHorizon.CURRENT_TURN
+    destination: str = ''
+    ability: str = ''
+
+    def __post_init__(self):
+        object.__setattr__(self, 'goal', TargetGoal(self.goal))
+        object.__setattr__(self, 'horizon', TargetHorizon(self.horizon))
+
+    def to_dict(self):
+        return dict(ids=sorted(self.ids),count=self.count,goal=self.goal.value,
+                    horizon=self.horizon.value,destination=self.destination,ability=self.ability)
+
+    @classmethod
+    def from_dict(cls,data):
+        return cls(frozenset(data.get('ids',data.get('card_ids',[]))),data.get('count',1),
+                   data.get('goal',TargetGoal.ACQUIRE),data.get('horizon',TargetHorizon.CURRENT_TURN),
+                   data.get('destination',''),data.get('ability',''))
 
 
 def validate_targets(state, targets, mode):

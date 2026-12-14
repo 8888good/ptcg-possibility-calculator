@@ -30,6 +30,7 @@ def explain_action(state, action):
         'recover':'棄牌堆已有可補足目標或建立後續操作的卡，支付物品後回收。',
         'supporter':'目標仍未補足，且支援者次數允許；使用洗手抽牌，依新手牌重新判斷。',
         'item_draw':'使用已辨識的物品抽牌模板，依新手牌重新選擇下一步。',
+        'zone_action':'依目前目標使用已支援的查看／檢索／回收效果，支付使用卡後才處理選擇。',
         'goal_supporter':'已取得目標支援者且使用次數可用；實際使用後保留成功紀錄。',
     }[kind]
 
@@ -47,14 +48,51 @@ def describe_next(state, action):
     return f'使用{state.deck.cards[source].name}{cost}{target}。'
 
 
+def action_condition(state,action):
+    """Concise public prerequisites, rather than an inventory of the hand."""
+    kind,source,argument=action
+    if kind=='place':
+        from .advanced_effects import ability_key
+        text=f'手上有「{state.deck.cards[source].name}」，且{BOARD_SLOTS[argument]}為空位'
+        if ability_key(state.deck.cards[source])=='teal_dance' and any(q and state.deck.cards[k].kind=='basic_energy' and state.deck.cards[k].basic_energy_type=='草' for k,q in state.zones['hand'].items()):text+='、手上有基本草能量'
+        return text
+    if kind=='ability':
+        from .advanced_effects import ability_key
+        cid=top_pokemon(state,source);key=ability_key(state.deck.cards[cid])
+        text=f'{BOARD_SLOTS[source]}的「{state.deck.cards[cid].name}」仍可發動特性'
+        if key=='teal_dance':text+='，且手上有基本草能量'
+        elif key=='moon_cycle':text+='，且場上有太陽岩、手上有基本鬥能量'
+        return text
+    text=f'手上有「{state.deck.cards[source].name}」，且符合使用條件'
+    if kind=='search' and argument:text+='、能另棄2張非關鍵卡'
+    return text
+
+
+def outcome_condition(state,targets,mode,next_action,success,require_meow=False,goal_mode='held_or_used'):
+    from .goal_progress import target_counts
+    counts=(target_counts(state,targets) if goal_mode=='held_or_used' else
+            [sum(state.zones['hand'].get(k,0) for k in target.ids) for target in targets])
+    missing=[f'「'+ '／'.join(dict.fromkeys(state.deck.cards[k].name for k in sorted(target.ids)))+f'」×{target.count-count}'
+             for target,count in zip(targets,counts) if count<target.count]
+    if success:return '若操作後已達成本次目標',''
+    unmet_meow=require_meow and not state.training.get('abilities_used',{}).get('killer')
+    complete=not missing if mode=='AND' else any(count>=target.count for target,count in zip(targets,counts))
+    reason=('目標卡條件已達成，但尚未發動喵喵ex的殺手鐧捕捉；不計入「使用喵喵ex」做法。'
+            if complete and unmet_meow else '')
+    status=('目標卡條件已達成，但尚未發動喵喵ex的殺手鐧捕捉' if reason else '仍缺'+ '、'.join(missing))
+    if next_action is None:return '若操作後'+status+'，且沒有可接續的受支援操作',reason
+    return '若操作後'+status+'，且'+action_condition(state,next_action),reason
+
+
 class Branches:
     def __init__(self):
         self.nodes = {}
         self.paths = Counter()
 
-    def add(self, trace, success):
+    def add(self, trace, success,ending=None):
         path = tuple(compact_action(step) for step in trace if step.get('kind') not in {'no_action','already_in_hand'})
-        self.paths[(path,bool(success))] += 1
+        ending=ending if ending is not None else (trace[-1] if trace else {})
+        self.paths[(path,bool(success),ending.get('outcome_gate',''),ending.get('outcome_reason',''))] += 1
         # Aggregate by public pre-action state, never by a saved deck/prize order.
         # Include failures; descendant success is only a diagnostic, not the route rate.
         for step in trace:
@@ -78,8 +116,9 @@ class Branches:
                     if len(routes)==8: routes[-1]=extra
                     else: routes.append(extra)
         return {'total_routes':len(self.paths),'omitted_routes':max(0,len(self.paths)-len(routes)),
-                'routes':[dict(steps=[dict(text=text,gate=gate) for text,gate in path],success=success,count=count)
-                          for (path,success),count in routes],
+                'routes':[dict(steps=[dict(text=text,gate=gate) for text,gate in path],success=success,count=count,
+                               ending_gate=ending_gate,end_reason=end_reason)
+                          for (path,success,ending_gate,end_reason),count in routes],
                 'total_nodes':len(ordered),'omitted_nodes':max(0,len(ordered)-limit),
                 'nodes':[dict(condition=n['condition'],reason=n['reason'],visits=n['visits'],
                               successes=n['successes'],outcomes=[dict(text=text,count=count)
@@ -113,19 +152,20 @@ def compact_action(step):
         text=text.split(separator)[0]
     text=text.rstrip('。')+'。'
     kind,name=step['kind'],step.get('name','這張卡')
-    if kind=='place': gate=f'若{name}已在手上，且有空的備戰席'
+    if step.get('entry_gate'):gate=step['entry_gate']
+    elif kind=='place': gate=f'若{name}已在手上，且有空的備戰席'
     elif kind=='ability': gate=f'若場上的{name}仍可發動特性，且代價足夠'
     else: gate=f'若仍缺目標，且手上有{name}並能使用'
     return text,gate
 
 
-def flow_text(report):
+def flow_text(report,branch_path=''):
     """Narrate actual continuous paths, sharing their common opening."""
     merged={}
     for route in report.get('routes',[]):
         normalized=[{**step,'text':simple_action_text(step['text'])} for step in route['steps']]
-        key=tuple((step['text'],step['gate']) for step in normalized)
-        item=merged.setdefault(key,dict(steps=normalized,statuses=set()))
+        key=(tuple((step['text'],step['gate']) for step in normalized),route.get('ending_gate',''),route.get('end_reason',''))
+        item=merged.setdefault(key,dict(steps=normalized,statuses=set(),ending_gate=route.get('ending_gate',''),end_reason=route.get('end_reason','')))
         item['statuses'].add(route['success'])
     routes=list(merged.values())
     if not routes: return '目前沒有可接續的操作。'
@@ -142,7 +182,8 @@ def flow_text(report):
         head,outcome=rest[0]['text'].split('從牌庫檢索 ',1)
         heads.append((head,rest[0]['gate']));outcomes.append(outcome.rstrip('。'))
     if len(heads)==len(routes) and heads and len(set(heads))==1 and len(set(outcomes))>1:
-        prefix.append(dict(text=heads[0][0]+'查看牌庫並選擇檢索目標。',gate=heads[0][1]))
+        selection=('選擇本次要取得的卡牌。' if '查看牌庫上方最多7張後' in heads[0][0] else '查看牌庫並選擇檢索目標。')
+        prefix.append(dict(text=heads[0][0]+selection,gate=heads[0][1]))
         outcome_gates=['若這次檢索'+('未取得卡牌' if outcome=='無' else '取得'+outcome) for outcome in outcomes]
     lines=[]
     for i,step in enumerate(prefix,1):
@@ -152,20 +193,44 @@ def flow_text(report):
         rest=route['steps'][len(prefix):]
         endings_text=[]
         if True in route['statuses']: endings_text.append('若目標已持有或成功使用，就完成本次目標。')
-        if False in route['statuses']: endings_text.append('未達成目標的情況，這條後續在此結束。' if True in route['statuses'] else '這條後續未達成目標。')
+        if False in route['statuses']: endings_text.append(route['end_reason'] or ('未達成目標的情況，這條後續在此結束。' if True in route['statuses'] else '這條後續未達成目標。'))
         end='\n  '.join(endings_text)
         if outcome_gates is not None:gate=outcome_gates[route_index]
         elif not rest:
-            gate='完成上述操作後' if prefix else '若目前沒有其他可接續的操作'
+            gate=route['ending_gate'] or ('完成上述操作後' if prefix else '若目前沒有其他可接續的操作')
         else: gate=rest[0]['gate']
-        endings.append((gate,rest,end))
+        endings.append((gate,rest,end,route))
     if len(endings)==1 and not endings[0][1]:
         return '\n'.join([*lines,endings[0][2]])
     if endings:
         lines.append('\n接下來依結果分支：' if prefix else '依目前可用資源選擇起點：')
-    for i,(gate,rest,end) in enumerate(endings,1):
+    # Repeated pre-search conditions are one action with alternative revealed
+    # results. Share that action before describing its selection outcomes.
+    groups=[]
+    for ending in endings:
+        gate,rest,_,_=ending
+        group=next((items for items in groups if items[0][0]==gate),None)
+        if group is None:groups.append([ending])
+        else:group.append(ending)
+    expanded=[]
+    for group in groups:
+        rests=[item[1] for item in group]
+        heads=[r[0]['text'].split('從牌庫檢索 ',1)[0] if r else None for r in rests]
+        share=(len(group)>1 and all(rests) and
+               (all(r[0]==rests[0][0] for r in rests) or
+                (len(set(heads))==1 and all('從牌庫檢索 ' in r[0]['text'] for r in rests))))
+        if share:expanded.append((group[0][0],group))
+        else:expanded.extend((item[0],[item]) for item in group)
+    for i,(gate,group) in enumerate(expanded,1):
         lines.append('')
-        lines.append(f'{"後續" if prefix else "路線"} {i}｜{gate}：')
+        label=f'{branch_path}{i}'
+        lines.append(f'{"後續" if prefix else "路線"} {label}｜{gate}：')
+        if len(group)>1:
+            sub={'routes':[dict(steps=rest,success=status,ending_gate=route['ending_gate'],end_reason=route['end_reason'])
+                           for _,rest,_,route in group for status in route['statuses']]}
+            lines.extend('  '+line if line else '' for line in flow_text(sub,label+'.').splitlines())
+            continue
+        _,rest,end,_=group[0]
         for index,step in enumerate(rest,1):
             lines.append('  '+('先' if index==1 else '接著')+step['text'])
         lines.append('  '+end)

@@ -114,6 +114,31 @@ class GameState:
     training: dict | None = None
     opening_history: list[dict] = field(default_factory=list)
     known_deck_counts: dict[str,int] = field(default_factory=dict)
+    turn_conditions: dict = field(default_factory=dict)
+    rule_context: dict = field(default_factory=dict)
+
+    def _rule_value(self,key,default=None):
+        return (self.training or {}).get(key,self.rule_context.get(key,default))
+
+    @property
+    def supporter_used_this_turn(self):
+        return bool(self._rule_value('supporter_used',False) or self.supporter_usage_count)
+
+    @property
+    def supporter_usage_count(self):
+        return self._rule_value('supporter_usage_count',int(bool(self._rule_value('supporter_used',False))))
+
+    @property
+    def supporter_usage_limit(self):return self._rule_value('supporter_usage_limit',1)
+
+    @property
+    def is_first_turn(self):return self._rule_value('turn',1)==1
+
+    @property
+    def is_going_first(self):return bool(self._rule_value('first_player',False))
+
+    @property
+    def supporter_locked(self):return bool(self._rule_value('supporter_locked',False))
 
     def pool(self):
         self.validate(False)
@@ -125,6 +150,13 @@ class GameState:
 
     def validate(self, complete=True):
         self.deck.validate(complete)
+        if not isinstance(self.turn_conditions,dict) or any(type(value) is not bool for value in self.turn_conditions.values()):raise ValueError('回合條件須為布林值。')
+        if not isinstance(self.rule_context,dict):raise ValueError('規則條件格式不正確。')
+        for context in (self.rule_context,self.training or {}):
+            for key in ('supporter_usage_count','supporter_usage_limit','tool_attachment_limit'):
+                if key in context:integer(context[key],key)
+            for key in ('supporter_locked','item_locked','search_locked','ability_locked','evolution_locked','stadium_locked','tool_locked','pokemon_entry_locked','bench_locked','allow_first_turn_supporter'):
+                if key in context and type(context[key]) is not bool:raise ValueError(key+'須為布林值。')
         integer(self.unknown_prizes, "未知獎賞張數")
         if set(self.zones) != set(ZONES):
             raise ValueError("卡牌區域資料不完整。")
@@ -200,12 +232,21 @@ class GameState:
         if len(ids) <= 1:
             return ids
         from .advanced_effects import profile
+        def follows(previous,cid):
+            p=profile(self.deck.cards[cid])
+            if not p:return False
+            if p.get('evolves_from')==self.deck.cards[previous].name:return True
+            if self.deck.cards[previous].kind!='basic_pokemon' or p.get('stage')!='2階進化':return False
+            # A verified Stage 2 may legally skip Stage 1 (e.g. Rare Candy).
+            return any(card.name==p.get('evolves_from') and (middle:=profile(card)) and
+                       middle.get('stage')=='1階進化' and middle.get('evolves_from')==self.deck.cards[previous].name
+                       for card in self.deck.cards.values())
         # Derive order from the verified evolution relation, not JSON key order.
         for first in ids:
             chain, remaining = [first], set(ids)-{first}
             while remaining:
-                options = [cid for cid in remaining if profile(self.deck.cards[cid]) and
-                           profile(self.deck.cards[cid]).get('evolves_from') == self.deck.cards[chain[-1]].name]
+                direct=[cid for cid in remaining if profile(self.deck.cards[cid]) and profile(self.deck.cards[cid]).get('evolves_from')==self.deck.cards[chain[-1]].name]
+                options=direct or [cid for cid in remaining if follows(chain[-1],cid)]
                 if len(options) != 1:
                     break
                 chain.append(options[0])
@@ -218,7 +259,8 @@ class GameState:
         return {"schema_version": 1, "deck": {"name": self.deck.name, "cards": [dict(asdict(c), quantity=self.deck.counts[cid]) for cid, c in self.deck.cards.items()]},
                 "zones": self.zones, "unknown_prizes": self.unknown_prizes, "note": self.note,
                 "battlefield": self.battlefield, "training": self.training,
-                "opening_history": self.opening_history,"known_deck_counts":self.known_deck_counts}
+                "opening_history": self.opening_history,"known_deck_counts":self.known_deck_counts,"turn_conditions":self.turn_conditions,
+                **({'rule_context':self.rule_context} if self.rule_context else {})}
 
     @classmethod
     def from_dict(cls, data):
@@ -239,6 +281,8 @@ class GameState:
         state.training = data.get('training')
         state.opening_history = data.get('opening_history', [])
         state.known_deck_counts=data.get('known_deck_counts',{})
+        state.turn_conditions=data.get('turn_conditions',{})
+        state.rule_context=data.get('rule_context',{})
         state.validate(False)
         from .deck_knowledge import analysis_state
         state=analysis_state(state)

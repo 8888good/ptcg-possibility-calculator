@@ -10,6 +10,9 @@ def normalized(text):
 
 @lru_cache(maxsize=8192)
 def template(card):
+    from .zone_effects import spec as zone_spec
+    zone=zone_spec(card)
+    if zone and zone['zone']!='ability':return zone
     if card.kind!='trainer' or card.subtype not in {'物品卡','支援者卡'}:return None
     text=normalized(card.effect_text)
     match=re.fullmatch(r'從自己的牌庫抽出([1-9])張卡。',text)
@@ -83,9 +86,11 @@ def support_rows(state):
         elif key:
             status='已支援';reason=('自動模板：'+spec['label']) if spec else '完整卡文符合已支援效果。'
             if key in {'switch'}:status='部分支援';reason='可手動使用；機率策略不主動使用此效果。'
+            if key=='zone_stamp':status='部分支援';reason='依昏厥按鈕處理自己洗手抽5張；不處理對手手牌。'
         elif card.kind in {'pokemon','basic_pokemon'}:
             p=profile(card);status='部分支援'
             reason=('特性已支援；攻擊與傷害未模擬。' if ability else '抽取／入場可處理；其他特性及攻擊未自動實作。')
+            if ability=='syrup_supply':reason='手牌附能已支援；恢復HP與攻擊未模擬，取得關鍵卡策略不主動使用此純附能效果。'
             if not p:reason+=' 尚缺屬性／規則框資料。'
             elif p.get('has_rule_box') is None:reason+=' 屬性已讀取，規則框仍待核對。'
         elif tower(card):status='部分支援';reason='已納入對喵喵ex的封鎖，其他對象未完整模擬。'

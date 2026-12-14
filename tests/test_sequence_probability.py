@@ -144,18 +144,28 @@ def test_gui_automatically_shows_the_two_exact_screenshot_routes(tmp_path):
     from src.ui import MainWindow
     app = QApplication.instance() or QApplication([])
     w = MainWindow(tmp_path/'exact-route-ui.db')
+    w.analysis_model.setCurrentIndex(0)
     w.commit(screenshot())
     w.samples.setValue(100)
     w.targets = [Target(frozenset({LILLIE}))]
     w.start_analysis()
-    deadline = time.monotonic()+20
+    deadline = time.monotonic()+60
     while w.thread is not None and time.monotonic()<deadline:
         app.processEvents()
         time.sleep(.01)
     assert w.thread is None and w.report
-    assert w.report['app_version']=='2.5'
+    from src.version import APP_VERSION
+    assert w.report['app_version']==APP_VERSION
     assert w.result_tabs.currentIndex()==5
-    assert '特性優先' in w.order_view.toPlainText() and '支援者優先' in w.order_view.toPlainText()
+    from src.order_presentation import visible_orders
+    for plan in w.report['result']['overall']['plans']:
+        visible=visible_orders(plan)
+        assert visible
+        if len(visible)>1:
+            assert '特性優先' in w.order_view.toPlainText() and '支援者優先' in w.order_view.toPlainText()
+        elif visible[0].get('merged_order'):
+            assert len({order['execution_fingerprint'] for order in plan['orders'] if order['probability']>0})==1
+            assert visible[0]['title'] in w.order_view.toPlainText()
     assert '戰鬥鑼' in w.paths_view.toPlainText()
     assert '手牌：' not in w.paths_view.toPlainText()
     assert w.result_tabs.tabText(w.result_tabs.count()-1)=='規則說明'

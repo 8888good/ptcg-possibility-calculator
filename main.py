@@ -17,6 +17,12 @@ def main():
     parser.add_argument('--draws', type=int, default=0)
     parser.add_argument('--next-extra', type=int, default=0)
     parser.add_argument('--with-effects', action='store_true', help='使用含已支援卡牌效果的模擬分析')
+    parser.add_argument('--typed',action='store_true',help='依卡牌種類、取得事件、指定目標與期限分析')
+    parser.add_argument('--goal',default='acquire',help='typed目標，例如acquire／successfully_played／legally_usable')
+    parser.add_argument('--horizon',default='current_turn',help='current_turn／next_turn_start／next_turn_end／cumulative')
+    parser.add_argument('--statistics-mode',choices=['first','ever'],default='first')
+    parser.add_argument('--opponent-scenario',choices=['none','supporter_locked_next'],default='none')
+    parser.add_argument('--prize-draws',type=int,default=0,help='條件式：行動前假設可取獎張數；不預測擊倒')
     parser.add_argument('--samples', type=int, default=1000, help='含效果模式的模擬次數')
     parser.add_argument('--turn',type=int,help='手動牌局目前自己的第幾回合')
     parser.add_argument('--first-player',action='store_true',default=None,help='手動牌局為先攻')
@@ -48,8 +54,8 @@ def main():
         from src.probability import Target, analyze
         try:
             state = import_text(Path(args.state).read_text(encoding='utf-8-sig'))
-            targets = [Target(frozenset({cid})) for cid in args.target]
-            if args.with_effects:
+            targets = [Target(frozenset({cid}),goal=args.goal,horizon=args.horizon) for cid in args.target]
+            if args.with_effects or args.typed:
                 from src.acquisition_probability import analyze_acquisition
                 if args.draws or args.next_extra:
                     raise ValueError('留手分析不加入額外抽牌或下回合抽牌，請移除 draws／next-extra。')
@@ -58,7 +64,11 @@ def main():
                     if args.turn<1:raise ValueError('自己的回合數須至少為1。')
                     context['turn']=args.turn
                 if args.first_player is not None:context['first_player']=args.first_player
-                result = analyze_acquisition(state, targets, samples=args.samples,context=context)
+                if args.typed:
+                    from src.typed_probability import analyze_typed
+                    result=analyze_typed(state,targets,samples=args.samples,context=context,statistics_mode=args.statistics_mode,
+                        opponent_scenario=args.opponent_scenario,prize_draws=args.prize_draws)
+                else:result = analyze_acquisition(state, targets, samples=args.samples,context=context)
             else:
                 result = analyze(state, targets, args.draws, args.next_extra)
             body = json.dumps(result, ensure_ascii=False, indent=2)

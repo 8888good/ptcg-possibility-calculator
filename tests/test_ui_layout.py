@@ -7,6 +7,7 @@ from test_advanced import world, E, RIOLU, MOON, SUN, MEOW
 def make_window(tmp_path):
     app = QApplication.instance() or QApplication([])
     w = MainWindow(tmp_path/'layout.db')
+    w.analysis_model.setCurrentIndex(0)
     w.commit(world())
     return app,w
 
@@ -144,6 +145,7 @@ def test_effect_analysis_worker_and_manual_context(tmp_path):
     from src.probability import Target
     app = QApplication.instance() or QApplication([])
     w = MainWindow(tmp_path/'effect-analysis.db')
+    w.analysis_model.setCurrentIndex(0)
     w.commit(isolated({cid_for('pokepad'):1}, [MOON,E]))
     assert w.analysis_model.currentIndex() == 0
     assert not w.effect_context.isEnabled()
@@ -168,7 +170,7 @@ def test_effect_analysis_worker_and_manual_context(tmp_path):
     assert '啟發式' not in w.paths_view.toPlainText()
     assert '最佳策略' in w.analysis_rules_view.toPlainText()
     assert w.report['result']['targets'][0]['methods'][1]['examples']
-    assert w.report['effect_support'] == 'typed-held-or-used-orders-3'
+    assert w.report['effect_support'] == 'typed-held-or-used-orders-4'
     assert not hasattr(w, 'current_draws') and not hasattr(w, 'next_draws')
     assert w.report['result']['next_turn_draws'] == 0
     assert not w.report['result']['next_turn_actions']

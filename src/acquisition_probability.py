@@ -12,7 +12,7 @@ from .achievement import successful_route
 from .sequence_probability import explicit_routes
 from .version import APP_VERSION
 
-METHOD_VERSION = 'typed-held-or-used-orders-3'
+METHOD_VERSION = 'typed-held-or-used-orders-4'
 
 
 class AcquisitionPolicy(Policy):
@@ -23,6 +23,10 @@ class AcquisitionPolicy(Policy):
 
     def allowed_action(self,state,action):
         kind,source,_ = action
+        from .zone_effects import spec
+        zs=spec(state.deck.cards[source]) if source in state.deck.cards else None
+        if zs and zs['zone']!='ability':
+            return self.route==('draw' if zs['key']=='zone_stamp' else 'search') and zs['zone']!='discard'
         if kind=='goal_supporter':return True
         if kind=='recover':
             return False  # recovery is not a deck search or a random draw
@@ -32,7 +36,7 @@ class AcquisitionPolicy(Policy):
             return self.route=='draw'
         if kind=='item_draw':return self.route=='draw'
         if kind=='ability':
-            return self.route=='draw' if ability_key(state.deck.cards[top_pokemon(state,source)])=='moon_cycle' else self.allow_meow
+            return self.route=='draw' if ability_key(state.deck.cards[top_pokemon(state,source)]) in {'moon_cycle','teal_dance','flip_script'} else self.allow_meow
         if kind=='place':
             return self.allow_meow if ability_key(state.deck.cards[source])=='meow_catch' else self.route=='draw'
         return False
@@ -61,6 +65,11 @@ def can_search_type(state,policy,ids,meow):
             sources += [c.name for c in state.deck.cards.values() if ability_key(c)=='meow_catch']
         else:
             sources += [c.name for c in state.deck.cards.values() if effect_key(c)==key]
+    if not meow:
+        from .zone_effects import spec,eligible
+        for card in state.deck.cards.values():
+            zs=spec(card)
+            if zs and zs['key'] in {'zone_bug','zone_dawn'} and eligible(state,zs['key'],{cid:1 for cid in ids}):sources.append(card.name)
     return sorted(set(sources))
 
 
@@ -88,7 +97,7 @@ def new_method(state,target,route,meow,context):
     policy = AcquisitionPolicy(state,[target],route,meow)
     ident = 'draw_only' if route=='draw' else ('search_meow' if meow else 'search_without_meow')
     title = '靠抽牌（不檢索）' if route=='draw' else ('靠檢索（使用喵喵ex）' if meow else '靠檢索（不使用喵喵ex）')
-    sources = can_search_type(state,policy,target.ids,meow) if route=='search' else sorted({c.name for c in state.deck.cards.values() if effect_key(c) in {'lillie','auto_draw','auto_shuffle_draw'} or ability_key(c)=='moon_cycle'})
+    sources = can_search_type(state,policy,target.ids,meow) if route=='search' else sorted({c.name for c in state.deck.cards.values() if effect_key(c) in {'lillie','auto_draw','auto_shuffle_draw','zone_stamp'} or ability_key(c) in {'moon_cycle','teal_dance','flip_script'}})
     available,reason = True,''
     if route=='search' and not sources:
         available,reason = False,'目前牌組沒有已支援、符合此目標種類的檢索效果；不代表其他實體卡也不能檢索。'
@@ -96,7 +105,7 @@ def new_method(state,target,route,meow,context):
         reason = meow_block(state,context)
         available = not reason
     if route=='draw':
-        instructions = ['只使用目前可發動的月光循環與已支援抽牌卡；可從手牌放入月石／太陽岩補齊條件。',
+        instructions = ['只使用目前可發動的抽牌特性與已支援抽牌卡；可由手牌補齊相關場面。',
                         '不使用任何牌庫檢索、喵喵ex 或棄牌回收。每次後檢查目標，湊齊就停手保留。']
     elif meow:
         instructions = ['可用高級球先檢索喵喵ex（須另外棄兩張），或使用手牌／仍有效入場觸發的喵喵ex。',
@@ -133,6 +142,8 @@ def analyze_acquisition(state,targets,mode='AND',cancel=None,samples=1000,seed=2
         prize_count=state.pool()[cid]-q+state.zones['prize'].get(cid,0)) for cid,q in sorted(state.known_deck_counts.items())]
     from .auto_support import support_rows
     result['support_audit']=support_rows(state)
+    actual_context=state.training if state.training is not None else {**state.turn_conditions,**(context or {})}
+    result['turn_conditions']={'own_knocked_out_last_turn':bool(actual_context.get('own_knocked_out_last_turn',False))}
     result['deck_knowledge_source']=(state.training or {}).get('deck_knowledge_source','manual_constraints' if state.known_deck_counts else 'unknown')
     allowed,slot_reason = supporter_slot(state,context)
     result['initial_supporter_slot'] = {'allowed':allowed,'reason':slot_reason}

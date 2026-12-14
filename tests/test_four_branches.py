@@ -80,7 +80,7 @@ def test_gui_has_deck_count_button_and_four_branch_results_for_first_player_turn
     from PySide6.QtWidgets import QApplication,QPushButton
     from src.ui import MainWindow
     app=QApplication.instance() or QApplication([])
-    w=MainWindow(tmp_path/'four-branches.db');w.commit(screenshot())
+    w=MainWindow(tmp_path/'four-branches.db');w.analysis_model.setCurrentIndex(0);w.commit(screenshot())
     w.targets=[Target(frozenset({MEGA}))];w.refresh_targets()
     assert w.findChild(QPushButton,'deck_counts_target_0') is not None
     w.context_turn.setValue(2);w.context_first.setCurrentIndex(1);w.samples.setValue(100)

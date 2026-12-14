@@ -133,6 +133,8 @@ def begin_turn(state):
     from .goal_progress import ensure
     ensure(new)['used']=[]
     new.training['abilities_used'] = {}
+    new.training['own_knocked_out_last_turn']=False
+    new.turn_conditions['own_knocked_out_last_turn']=False
     new.training['energy_attached'] = False
     new.training['stadium_played'] = False
     new.training.pop('bench_trigger', None)
@@ -182,6 +184,8 @@ def reveal_prizes(state):
 
 def eligible_targets(state, key):
     require_training(state, allow_pending=True)
+    from .zone_effects import MULTI,choices
+    if key in MULTI:return choices(state,key)
     if key == 'ultra_ball':
         return {cid: q for cid, q in Counter(state.training['deck_order']).items() if pokemon(state.deck.cards[cid])}
     if key == 'stretcher':
@@ -199,6 +203,9 @@ def apply_effect(state, cid, discard=None, target=None, defer_search=False):
         raise ValueError('此卡不在手牌。')
     if state.training['turn'] == 0:
         raise ValueError('請先配置戰鬥場並按「開始回合」，準備階段不能使用訓練家卡。')
+    if key.startswith('zone_'):
+        from .zone_effects import begin
+        return begin(state,cid)
     if key in {'auto_draw','auto_shuffle_draw'}:
         from .auto_support import apply_draw_template
         return apply_draw_template(state,cid)
@@ -284,6 +291,9 @@ def finish_ultra_search(state, target=None):
     if not state.training.get('pending_search'):
         raise ValueError('沒有待完成的高級球檢索。')
     pending = state.training['pending_search']
+    if isinstance(pending,dict) and pending.get('key','').startswith('zone_'):
+        from .zone_effects import finish
+        return finish(state,target)
     key = pending.get('key', 'ultra_ball') if isinstance(pending, dict) else 'ultra_ball'
     name = pending.get('name', '高級球') if isinstance(pending, dict) else '高級球'
     if target is not None and target not in eligible_targets(state, key):

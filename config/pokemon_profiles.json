@@ -90,5 +90,27 @@
     "stage": "基礎",
     "source": "https://asia.pokemon-card.com/tw/card-search/detail/18038/",
     "verified_date": "2026-11-27"
+  },
+  "TW-14025": {
+    "name": "大竺葵",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/14025/",
+    "type": "Grass",
+    "stage": "2階進化",
+    "evolves_from": "月桂葉",
+    "has_rule_box": false,
+    "effect_hash": "0084e4c95d00323b82a23c438b5ea411c257aef92264a06608f522e60d30b455",
+    "verified_date": "2026-11-28",
+    "verification": "official_card_image"
+  },
+  "TW-13963": {
+    "name": "時拉比",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/13963/",
+    "type": "Grass",
+    "stage": "基礎",
+    "evolves_from": "",
+    "has_rule_box": false,
+    "effect_hash": "a68400145e150dbfb66f05f335463ef8705a4799690f3f5029b4841fbc48ffa8",
+    "verified_date": "2026-11-28",
+    "verification": "official_card_image"
   }
 }

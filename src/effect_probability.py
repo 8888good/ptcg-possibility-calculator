@@ -16,7 +16,7 @@ from .advanced_effects import (ability_key, top_pokemon, field_slots, blocked, p
 from .achievement import RouteCollector, action_step, draw_step, successful_route
 from .auto_support import template
 
-POLICY_VERSION = 'public-greedy-1'
+POLICY_VERSION = 'public-greedy-3'
 
 
 def wilson(successes, trials):
@@ -45,8 +45,10 @@ def sample_world(state, rng, context=None):
     rng.shuffle(unknown)
     public_keys = ('turn', 'first_player', 'supporter_used', 'abilities_used', 'energy_attached',
                    'stadium_played', 'entered_turn', 'evolved_turn', 'bench_trigger')
-    old = dict(context or {})
+    old = dict(state.turn_conditions);old.update(context or {})
     old.update(state.training or {})
+    if state.training is not None:old['own_knocked_out_last_turn']=state.training.get('own_knocked_out_last_turn',False)
+    public_keys+=('own_knocked_out_last_turn','ability_source_tokens')
     public = {key: old[key] for key in public_keys if key in old}
     if old.get('full_deck_observed'):
         public.update(search_observed=True,full_deck_observed=True,deck_knowledge_source=old.get('deck_knowledge_source','deck_search'))
@@ -66,6 +68,7 @@ class Policy:
         self.allow_meow, self.ordered = allow_meow, ordered
         self.goal_mode,self.order=goal_mode,order
         self.require_meow=False
+        self.entry_priority='meow_first'
         self.effects = {cid: effect_key(card) for cid, card in state.deck.cards.items()}
         self.abilities = {cid: ability_key(card) for cid, card in state.deck.cards.items()}
         self.allowed = {}
@@ -91,6 +94,17 @@ class Policy:
         return sum(100 for t in self.targets if cid in t.ids and
                    sum(state.zones['hand'].get(k, 0) for k in t.ids) < t.count)
 
+    def teal_resources(self,state):
+        """Visible grass energy and sources which can still use it this turn."""
+        hand,t=state.zones['hand'],state.training
+        grass=sum(q for k,q in hand.items() if state.deck.cards[k].kind=='basic_energy' and state.deck.cards[k].basic_energy_type=='草')
+        tokens=t.get('ability_source_tokens',{});used=t.get('abilities_used',{})
+        sources=sum(1 for slot in field_slots(state) if self.abilities[top_pokemon(state,slot)]=='teal_dance' and
+                    not blocked(state,top_pokemon(state,slot)) and not used.get('teal:'+tokens.get(slot,'')))
+        if any(not top_pokemon(state,f'bench{i}') for i in range(1,6)):
+            sources+=sum(q for k,q in hand.items() if self.abilities[k]=='teal_dance' and not blocked(state,k))
+        return grass,sources
+
     def value(self, state, cid):
         """Score visible utility. No deck order or hidden prize access here."""
         card, t = state.deck.cards[cid], state.training
@@ -104,8 +118,23 @@ class Policy:
         if card.kind == 'basic_energy' and card.basic_energy_type == '鬥' and not t.get('abilities_used', {}).get('moon_cycle') and moon:
             score += 24
         if self.allow_meow and self.abilities[cid] == 'meow_catch' and free and not t.get('abilities_used', {}).get('killer') and not blocked(state, cid):
-            score += 30
+            # A route explicitly requiring Meow must acquire its entry source,
+            # rather than spend the only search on one of several other goals.
+            score += 230 if self.require_meow and self.entry_priority=='meow_first' else 30
         key = self.effects[cid]
+        if self.abilities[cid] in {'teal_dance','flip_script'} and free:
+            if self.abilities[cid]=='teal_dance' or(t.get('own_knocked_out_last_turn') and not t.get('abilities_used',{}).get('flip_script')):score+=35
+        if self.abilities[cid]=='teal_dance' and free and self.mode=='AND':
+            from .goal_progress import target_counts
+            counts=(target_counts(state,self.targets) if self.goal_mode=='held_or_used' else
+                    [sum(state.zones['hand'].get(k,0) for k in goal.ids) for goal in self.targets])
+            missing=sum(max(0,goal.count-count) for goal,count in zip(self.targets,counts))
+            grass,reserved=self.teal_resources(state)
+            # When one direct search cannot complete all goals, value another
+            # usable draw source. Reserve energy for sources already available.
+            if missing>1 and grass>reserved and not blocked(state,cid):score+=140
+        if card.kind=='basic_energy' and card.basic_energy_type=='草' and self.teal_resources(state)[1]:score+=24
+        if key and key.startswith('zone_') and (card.subtype!='支援者卡' or(not t['supporter_used'] and not(t['turn']==1 and t['first_player']))):score+=15
         spec=template(card)
         if key in {'auto_draw','auto_shuffle_draw'} and (not spec['supporter'] or
                 (not t['supporter_used'] and not(t['turn']==1 and t['first_player']))):score+=20
@@ -128,8 +157,14 @@ class Policy:
                 return not any(q and state.deck.cards[k].name=='太陽岩' for k,q in hand.items())
             if card.kind=='basic_energy' and card.basic_energy_type=='鬥':
                 return not any(q and state.deck.cards[k].kind=='basic_energy' and state.deck.cards[k].basic_energy_type=='鬥' for k,q in hand.items())
+            if card.kind=='basic_energy' and card.basic_energy_type=='草':
+                grass,sources=self.teal_resources(state)
+                return grass<sources
             return True
-        choices = sorted(cid for cid in ids if useful(cid))
+        choices = sorted(cid for cid in ids if useful(cid) and self.value(state,cid)>0)
+        if self.require_meow and self.entry_priority=='meow_first':
+            entry=[cid for cid in choices if self.abilities[cid]=='meow_catch']
+            if entry:return max(entry,key=lambda cid:self.value(state,cid))
         return max(choices, key=lambda cid: self.value(state, cid)) if choices else None
 
     def search(self, state):
@@ -152,6 +187,12 @@ class Policy:
         moon = any(self.abilities[k] == 'moon_cycle' for k in field)
         sun = any(state.deck.cards[k].name == '太陽岩' for k in field)
         used = t.get('abilities_used', {})
+        from .zone_effects import ability_status,spec as zone_spec,eligible as zone_eligible
+        for slot in field_slots(state):
+            cid=top_pokemon(state,slot)
+            if self.abilities[cid] in {'teal_dance','flip_script'} and not ability_status(state,slot):
+                energy=next((k for k,q in hand.items() if q and state.deck.cards[k].kind=='basic_energy' and state.deck.cards[k].basic_energy_type=='草'),None) if self.abilities[cid]=='teal_dance' else None
+                options.append((70,('ability',slot,energy)))
         if moon and sun and not used.get('moon_cycle') and state.deck_size():
             energy = [cid for cid, q in hand.items() if q and state.deck.cards[cid].kind == 'basic_energy' and state.deck.cards[cid].basic_energy_type == '鬥']
             if energy:
@@ -166,13 +207,27 @@ class Policy:
             if not hand[cid]:
                 continue
             card, key = state.deck.cards[cid], self.effects[cid]
+            zs=zone_spec(card)
+            if zs and zs['zone']!='ability':
+                if key in {'zone_bug','zone_dawn','zone_lana'}:
+                    try:validate_search_catalogue(state,'pokepad' if key=='zone_lana' else 'gong')
+                    except ValueError:continue
+                allowed=not zs['supporter'] or(not t['supporter_used'] and not(t['turn']==1 and t['first_player']))
+                if key=='zone_stamp':allowed=allowed and t.get('own_knocked_out_last_turn',False)
+                source=state.zones['discard'] if zs['zone']=='discard' else pool
+                candidates=zone_eligible(state,key,source) if key!='zone_stamp' else {}
+                if allowed and ((key=='zone_stamp' and (state.deck_size() or sum(hand.values())>1)) or
+                     (candidates and any(self.value(state,k)>0 for k in candidates))):
+                    options.append((85 if not zs['supporter'] else 25,('supporter' if zs['supporter'] else 'zone_action',cid,None)))
             if free and not self.missing_value(state, cid):
                 setup = ((self.abilities[cid] == 'moon_cycle' and not moon) or
                          (card.name == '太陽岩' and not sun))
                 if setup:
                     options.append((45, ('place', cid, free)))
+                if self.abilities[cid] in {'teal_dance','flip_script'} and self.value(state,cid)>0:
+                    options.append((45,('place',cid,free)))
                 if self.allow_meow and self.abilities[cid] == 'meow_catch' and not used.get('killer') and not blocked(state, cid) and self.allowed['meow_catch'] and state.deck_size():
-                    options.append((55, ('place', cid, free)))
+                    options.append((200 if self.require_meow else 55, ('place', cid, free)))
             if key in {'ultra_ball', 'pokepad', 'gong'} and state.deck_size():
                 candidates = [k for k in self.allowed[key] if pool.get(k, 0)]
                 best = self.best(state, candidates)
@@ -257,7 +312,10 @@ class Policy:
                 return state, False, False
             kind, source, argument = action
             before = state
-            if kind == 'place':
+            if kind in {'supporter','zone_action'} and self.effects[source] and self.effects[source].startswith('zone_'):
+                from .zone_effects import resolve_for_policy
+                state=resolve_for_policy(state,source,self)
+            elif kind == 'place':
                 state = play_hand_to_slot(state, source, argument)
             elif kind == 'ability':
                 state = use_ability(state, source, argument)
@@ -269,12 +327,16 @@ class Policy:
             else:
                 state = apply_effect(state, source, target=argument)
             if trace is not None:
-                from .adaptive_presentation import visible_condition, explain_action, describe_next
+                from .adaptive_presentation import visible_condition, explain_action, describe_next, outcome_condition
                 step = action_step(before, state, action, phase)
+                if trace and trace[-1].get('outcome_gate'):step['entry_gate']=trace[-1]['outcome_gate']
+                next_action=None if goal(state) else self.action(state)
+                step['outcome_gate'],step['outcome_reason']=outcome_condition(state,self.targets,self.mode,
+                    next_action,goal(state),self.require_meow,self.goal_mode)
                 step.update(condition=visible_condition(before),reason=explain_action(before,action),
                             decision=str(action),after_hand=dict(state.zones['hand']),
                             next_action='目標已持有或成功使用，停止操作。' if goal(state)
-                            else describe_next(state,self.action(state)))
+                            else describe_next(state,next_action))
                 trace.append(step)
         return state, goal(state), True
 

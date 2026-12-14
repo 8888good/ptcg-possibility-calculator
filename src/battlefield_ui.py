@@ -196,13 +196,16 @@ class AreaFrame(CardDropFrame):
                     ability = QPushButton('特性')
                     ability.setObjectName(f'ability_{area}_{cid}')
                     ability.setFixedWidth(54)
-                    title = '月光循環' if key == 'moon_cycle' else '殺手鐧捕捉'
+                    title = {'moon_cycle':'月光循環','teal_dance':'碧草之舞','flip_script':'扭轉乾坤','syrup_supply':'蜜集大蛇ex特性（附能）','meow_catch':'殺手鐧捕捉'}[key]
                     reason = ''
                     t = state.training
                     if not t or not t['turn']: reason = '請先測起手並開始回合。'
                     elif t.get('game_over'): reason = '此測試牌局已結束。'
                     elif t.get('pending_search'): reason = '請先完成待處理的檢索。'
                     elif blocked(state,cid): reason = '火箭隊的監視塔使此特性失效。'
+                    elif key in {'teal_dance','flip_script','syrup_supply'}:
+                        from .zone_effects import ability_status
+                        reason=ability_status(state,area)
                     elif t.get('abilities_used',{}).get('moon_cycle' if key == 'moon_cycle' else 'killer'):
                         reason = '本回合的共享特性次數已使用。'
                         ability.setText('已用')

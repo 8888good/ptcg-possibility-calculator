@@ -2,10 +2,10 @@ import json
 import copy
 import threading
 import os
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from PySide6.QtCore import Qt, QObject, QThread, Signal, QSize
-from PySide6.QtGui import QFontDatabase
+from PySide6.QtGui import QFontDatabase, QPixmap
 from PySide6.QtWidgets import (QApplication, QMainWindow, QWidget, QVBoxLayout, QHBoxLayout,
     QLabel, QPushButton, QTabWidget, QTableWidget, QTableWidgetItem, QSpinBox, QComboBox,
     QLineEdit, QTextEdit, QFileDialog, QMessageBox, QDialog, QFormLayout, QDialogButtonBox,
@@ -27,6 +27,8 @@ from .battlefield_ui import BattlefieldView, CountDialog, TransferDialog, Effect
 from .training import deal_opening, draw_one, begin_turn, take_prize, reveal_prizes, require_training, effect_key, eligible_targets, finish_ultra_search
 from .advanced_effects import ability_key, ability_sources, use_ability as resolve_ability, play_hand_to_slot, top_pokemon, tower
 from .models import BOARD_SLOTS
+from .card_access import category
+from . import typed_presentation
 
 STYLE = '''
 QWidget {font-family: "Microsoft JhengHei", "Segoe UI"; font-size: 14px; color: #dfebf8; background: #111b2b;}
@@ -132,17 +134,26 @@ class Worker(QObject):
     done = Signal(object)
     error = Signal(str)
 
-    def __init__(self, state, targets, current, extra, mode, effects=False, samples=1000, context=None):
+    def __init__(self, state, targets, current, extra, mode, effects=False, samples=1000, context=None,
+                 typed=False,statistics_mode='first',opponent_scenario='none',prize_draws=0):
         super().__init__()
         self.args = (state, targets, current, extra, mode)
         self.effects, self.samples, self.context = effects, samples, context
+        self.typed=typed;self.statistics_mode=statistics_mode;self.opponent_scenario=opponent_scenario;self.prize_draws=prize_draws
         self.cancel_event = threading.Event()
 
     def run(self):
         try:
             state, targets, _, _, mode = self.args
-            self.done.emit(analyze_acquisition(state, targets, mode=mode, effects=self.effects,
-                                          samples=self.samples, context=self.context, cancel=self.cancel_event.is_set))
+            if self.typed:
+                from .typed_probability import analyze_typed
+                result=analyze_typed(state,targets,mode=mode,samples=self.samples,context=self.context,
+                                     cancel=self.cancel_event.is_set,statistics_mode=self.statistics_mode,
+                                     opponent_scenario=self.opponent_scenario,prize_draws=self.prize_draws)
+            else:
+                result=analyze_acquisition(state, targets, mode=mode, effects=self.effects,
+                                          samples=self.samples, context=self.context, cancel=self.cancel_event.is_set)
+            self.done.emit(result)
         except Exception as exc:
             self.error.emit(str(exc))
 
@@ -209,8 +220,12 @@ class MainWindow(QMainWindow):
         self.build_help_tab()
         self.refresh()
 
+        from .desktop_layout import install
+        install(self)
+
     def show_error(self, exc):
-        QMessageBox.warning(self, '請檢查資料', str(exc))
+        from .display_formatters import error_text
+        QMessageBox.warning(self, '請檢查資料', error_text(exc))
 
     def commit(self, candidate):
         from .deck_knowledge import analysis_state
@@ -233,6 +248,8 @@ class MainWindow(QMainWindow):
         self.sequence_view.setPlainText('狀態或目標已變更，請重新計算具體路線。')
         self.analysis_rules_view.clear()
         self.order_view.clear()
+        if hasattr(self,'desktop_layout'):
+            self.desktop_layout.strategy_table.setRowCount(0);self.desktop_layout.strategy_steps.clear()
 
     def build_battle_tab(self):
         self.battle_page = QWidget()
@@ -243,6 +260,9 @@ class MainWindow(QMainWindow):
         self.battle_deck_name.setTextFormat(Qt.TextFormat.PlainText)
         self.battle_deck_name.setWordWrap(True)
         toolbar.addWidget(self.battle_deck_name, 1)
+        self.ko_button=QPushButton('上個對手回合有己方寶可夢昏厥')
+        self.ko_button.setCheckable(True);self.ko_button.setObjectName('ko_condition_battle')
+        self.ko_button.toggled.connect(self.set_ko_condition);toolbar.addWidget(self.ko_button)
         for text, callback in [('儲存牌局',self.save_session),('載入牌局',self.load_session),
                                ('匯出牌局',self.export_state),('復原',self.undo),('重做',self.redo)]:
             toolbar.addWidget(button(text,callback))
@@ -356,6 +376,18 @@ class MainWindow(QMainWindow):
         pending = self.state.training.get('pending_search')
         if not pending: return
         key = pending.get('key', 'ultra_ball') if isinstance(pending, dict) else 'ultra_ball'
+        if key.startswith('zone_'):
+            from .zone_effects import choices,finish
+            dialog=QDialog(self);dialog.setWindowTitle(pending['name']+'：選擇卡牌');dialog.resize(700,550)
+            layout=QVBoxLayout(dialog)
+            hint=QLabel(f'最多選擇{pending["count"]}張。'+('基礎、1階、2階各最多1張。' if key=='zone_dawn' else '')+'取消選擇仍保留已支付的卡牌與次數。');hint.setWordWrap(True);layout.addWidget(hint)
+            available=choices(self.state);table=QTableWidget(len(available),2);table.setHorizontalHeaderLabels(['卡牌','張數']);table.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeMode.Stretch);spins={}
+            for row,(cid,q) in enumerate(available.items()):
+                table.setItem(row,0,QTableWidgetItem(self.state.deck.cards[cid].name+' ['+cid+']'));spin=QSpinBox();spin.setRange(0,min(q,pending['count']));spins[cid]=spin;table.setCellWidget(row,1,spin)
+            layout.addWidget(table);buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);layout.addWidget(buttons)
+            selected=[]
+            if dialog.exec()==QDialog.DialogCode.Accepted:selected=[cid for cid,spin in spins.items() for _ in range(spin.value())]
+            self.commit(finish(self.state,selected));return
         name = pending.get('name', '高級球') if isinstance(pending, dict) else '高級球'
         targets = eligible_targets(self.state, key)
         ids = [None] + list(targets)
@@ -390,17 +422,24 @@ class MainWindow(QMainWindow):
             if top_pokemon(self.state, slot) != cid:
                 raise ValueError('請使用該位置最上層寶可夢的特性。')
             energy = None
-            if ability_key(self.state.deck.cards[cid]) == 'moon_cycle':
-                ids = [k for k,q in self.state.zones['hand'].items() if q and self.state.deck.cards[k].kind == 'basic_energy' and self.state.deck.cards[k].basic_energy_type == '鬥']
-                if not ids: raise ValueError('手牌沒有可丟棄的基本鬥能量。')
+            if ability_key(self.state.deck.cards[cid]) in {'moon_cycle','teal_dance','syrup_supply'}:
+                kind='鬥' if ability_key(self.state.deck.cards[cid])=='moon_cycle' else '草'
+                ids = [k for k,q in self.state.zones['hand'].items() if q and self.state.deck.cards[k].kind == 'basic_energy' and self.state.deck.cards[k].basic_energy_type == kind]
+                if not ids: raise ValueError('手牌沒有可使用的基本'+kind+'能量。')
                 labels = [self.state.deck.cards[k].name+' ['+k+']' for k in ids]
                 if len(ids) == 1:
                     energy = ids[0]
                 else:
-                    selected, ok = QInputDialog.getItem(self, '月光循環', '選擇要棄掉的一張基本鬥能量', labels, 0, False)
+                    selected, ok = QInputDialog.getItem(self, '特性能量', '選擇一張基本'+kind+'能量（月光循環丟棄；碧草之舞附加）', labels, 0, False)
                     if not ok: return
                     energy = ids[labels.index(selected)]
-            self.commit(resolve_ability(self.state, slot, energy))
+            destination=None
+            if ability_key(self.state.deck.cards[cid])=='syrup_supply':
+                positions=[s for s in BOARD_SLOTS if s!='stadium' and top_pokemon(self.state,s)]
+                label,ok=QInputDialog.getItem(self,'附加基本草能量','選擇己方寶可夢（僅處理附能）',[BOARD_SLOTS[s] for s in positions],0,False)
+                if not ok:return
+                destination=positions[[BOARD_SLOTS[s] for s in positions].index(label)]
+            self.commit(resolve_ability(self.state, slot, energy,destination))
             self.complete_search()
         except ValueError as exc:
             self.show_error(exc)
@@ -432,7 +471,7 @@ class MainWindow(QMainWindow):
                     new.battlefield[source], new.battlefield[destination] = new.battlefield[destination], new.battlefield[source]
                     if new.training:
                         new.training.pop('bench_trigger', None)
-                        for field in ('entered_turn','evolved_turn'):
+                        for field in ('entered_turn','evolved_turn','ability_source_tokens'):
                             table = new.training.setdefault(field, {})
                             a,b = table.pop(source,None),table.pop(destination,None)
                             if a is not None: table[destination] = a
@@ -468,6 +507,9 @@ class MainWindow(QMainWindow):
 
     def refresh(self):
         self.refreshing = True
+        ko=(self.state.training if self.state.training is not None else self.state.turn_conditions).get('own_knocked_out_last_turn',False)
+        for control in (self.ko_button,self.analysis_ko_button):
+            control.setChecked(ko);control.setText('✓ 上個對手回合有己方寶可夢昏厥' if ko else '上個對手回合沒有己方寶可夢昏厥')
         self.deck_name.setText(self.state.deck.name)
         self.battle_deck_name.setText('目前牌組：'+self.state.deck.name)
         self.ids = list(self.state.deck.cards)
@@ -492,7 +534,7 @@ class MainWindow(QMainWindow):
         self.metrics.setText(f'原始牌組  {sum(self.state.deck.counts.values())}   ｜   牌庫  {self.state.deck_size()}   ｜   手牌  {sum(self.state.zones["hand"].values())}   ｜   棄牌  {sum(self.state.zones["discard"].values())}   ｜   獎賞  {sum(self.state.zones["prize"].values()) + self.state.unknown_prizes}')
         self.battlefield_view.refresh(self.state)
         self.effect_context.setEnabled(self.state.training is None)
-        self.effect_context.setVisible(self.state.training is None and self.analysis_model.currentIndex() == 0)
+        self.effect_context.setVisible(self.state.training is None and self.analysis_model.currentIndex() != 1 and self.analysis_settings_toggle.isChecked())
         if self.state.training:
             t = self.state.training
             supporter = '已用支援者' if t['supporter_used'] else ('首回合禁用支援者' if t['turn'] == 1 and t['first_player'] else '支援者未用')
@@ -506,8 +548,10 @@ class MainWindow(QMainWindow):
             self.available.addItem(f'{c.name}  [{cid}]')
         self.targets = [t for t in self.targets if t.ids <= self.state.deck.cards.keys()]
         self.refresh_targets()
+        self.update_goal_options()
         self.filter_table()
         self.refreshing = False
+        if hasattr(self,'desktop_layout'):self.desktop_layout.refresh_labels()
 
     def filter_table(self):
         query = self.search.text().strip().casefold()
@@ -523,6 +567,12 @@ class MainWindow(QMainWindow):
 
     def add_card(self):
         self.card_dialog()
+
+    def set_ko_condition(self,checked):
+        if self.refreshing:return
+        candidate=self.state.clone();candidate.turn_conditions['own_knocked_out_last_turn']=bool(checked)
+        if candidate.training is not None:candidate.training['own_knocked_out_last_turn']=bool(checked)
+        self.commit(candidate)
 
     def show_support_report(self):
         dialog=QDialog(self);dialog.setWindowTitle('匯入自動辨識結果');dialog.resize(880,580)
@@ -733,11 +783,29 @@ class MainWindow(QMainWindow):
         self.available = QListWidget()
         self.available.setSelectionMode(QAbstractItemView.SelectionMode.ExtendedSelection)
         left.addWidget(self.available, 1)
+        self.target_preview=QWidget();preview_row=QHBoxLayout(self.target_preview);preview_row.setContentsMargins(0,0,0,0)
+        self.target_image=QLabel('卡圖\n未快取');self.target_image.setAlignment(Qt.AlignmentFlag.AlignCenter);self.target_image.setFixedSize(64,88)
+        self.target_image.setStyleSheet('font-size:11px; color:#9fb3cc;')
+        self.target_image.setObjectName('target_card_image');preview_row.addWidget(self.target_image)
+        self.target_card_info=QLabel('選取卡牌後顯示種類、手牌與牌庫／獎賞資訊。');self.target_card_info.setWordWrap(True);preview_row.addWidget(self.target_card_info,1)
+        left.addWidget(self.target_preview)
         form = QFormLayout()
         self.minimum = QSpinBox()
         self.minimum.setRange(1, 60)
         form.addRow('此條件至少需要', self.minimum)
+        self.target_goal=QComboBox();self.target_goal.setObjectName('target_goal')
+        self.target_goal.currentIndexChanged.connect(self.update_goal_input_visibility)
+        self.target_horizon=QComboBox();self.target_horizon.setObjectName('target_horizon')
+        for key,label in typed_presentation.HORIZONS.items():self.target_horizon.addItem(label,key)
+        self.target_destination=QComboBox();self.target_destination.setObjectName('target_destination')
+        self.target_destination.addItem('任一合法己方位置','')
+        for key,label in BOARD_SLOTS.items():self.target_destination.addItem(label,key)
+        self.target_ability=QLineEdit();self.target_ability.setPlaceholderText('留空使用已辨識特性／效果');self.target_ability.setObjectName('target_ability')
+        form.addRow('目標',self.target_goal);form.addRow('期限',self.target_horizon)
+        form.addRow('指定位置',self.target_destination);form.addRow('特性／效果',self.target_ability)
+        self.goal_form=form
         left.addLayout(form)
+        self.available.itemSelectionChanged.connect(self.update_goal_options)
         left.addWidget(button('加入目標條件（最多四個）', self.add_target))
         self.target_list = QListWidget()
         self.target_list.setMaximumHeight(215)
@@ -748,10 +816,11 @@ class MainWindow(QMainWindow):
         layout.addLayout(right, 2)
         form = QFormLayout()
         self.mode = QComboBox()
-        self.mode.addItem('全部條件都要達成', 'AND')
+        self.mode.addItem('全部條件都要達成（完成戰術）', 'AND')
         self.mode.addItem('任一條件達成即可', 'OR')
         self.analysis_model = QComboBox()
-        self.analysis_model.addItems(['依卡牌種類分開計算抽牌／檢索', '不使用卡牌效果，保留手牌'])
+        self.analysis_model.addItems(['舊版：分開計算抽牌／檢索', '不使用卡牌效果，保留手牌','依種類、目標與期限分析（事件追蹤）'])
+        self.analysis_model.setCurrentIndex(2)
         self.samples = QSpinBox()
         self.samples.setRange(100, 20000)
         self.samples.setSingleStep(500)
@@ -764,6 +833,8 @@ class MainWindow(QMainWindow):
         form.addRow('各條件的關係', self.mode)
         self.mode.currentTextChanged.connect(lambda _: self.invalidate())
         right.addLayout(form)
+        self.analysis_settings_toggle=QCheckBox('展開分析設定');self.analysis_settings_toggle.setChecked(True)
+        self.analysis_settings_toggle.setObjectName('analysis_settings_toggle');right.addWidget(self.analysis_settings_toggle)
         self.context_hint = QLabel()
         self.context_hint.setWordWrap(True)
         right.addWidget(self.context_hint)
@@ -786,6 +857,18 @@ class MainWindow(QMainWindow):
             widget.toggled.connect(lambda _: self.invalidate())
         context_layout.addLayout(context_row)
         right.addWidget(self.effect_context)
+        self.typed_options=QWidget();typed_layout=QFormLayout(self.typed_options);typed_layout.setContentsMargins(0,0,0,0)
+        self.statistics_mode=QComboBox();self.statistics_mode.setObjectName('statistics_mode')
+        self.statistics_mode.addItem('首次取得途徑（互斥）','first');self.statistics_mode.addItem('各途徑曾成功（可重疊）','ever')
+        self.opponent_scenario=QComboBox();self.opponent_scenario.setObjectName('opponent_scenario')
+        self.opponent_scenario.addItem('不加入對手干擾（條件情境）','none')
+        self.opponent_scenario.addItem('下回合支援者被禁止使用','supporter_locked_next')
+        self.prize_draws=QSpinBox();self.prize_draws.setRange(0,6);self.prize_draws.setObjectName('conditional_prize_draws')
+        self.prize_draws.setToolTip('指定本回合可取得幾張獎賞作條件試算；不預測攻擊或昏厥。')
+        typed_layout.addRow('取得途徑統計',self.statistics_mode);typed_layout.addRow('對手回合情境',self.opponent_scenario)
+        typed_layout.addRow('假設行動前取獎（條件式）',self.prize_draws);right.addWidget(self.typed_options)
+        for control in (self.statistics_mode,self.opponent_scenario):control.currentIndexChanged.connect(lambda _:self.invalidate())
+        self.prize_draws.valueChanged.connect(lambda _:self.invalidate())
         self.context_turn.valueChanged.connect(lambda _: self.invalidate())
         self.context_first.currentIndexChanged.connect(lambda _: self.invalidate())
         self.samples.valueChanged.connect(lambda _: self.invalidate())
@@ -795,6 +878,10 @@ class MainWindow(QMainWindow):
         description.setObjectName('sub')
         self.analysis_description = description
         right.addWidget(description)
+        self.analysis_ko_button=QPushButton('上個對手回合有己方寶可夢昏厥');self.analysis_ko_button.setCheckable(True)
+        self.analysis_ko_button.setObjectName('ko_condition_analysis');self.analysis_ko_button.toggled.connect(self.set_ko_condition)
+        right.addWidget(self.analysis_ko_button)
+        self.analysis_settings_toggle.toggled.connect(self.update_analysis_settings)
         right.addWidget(button('計算達成機率並比較操作順序', self.start_analysis, True))
         self.results = QTextEdit()
         self.results.setReadOnly(True)
@@ -823,14 +910,81 @@ class MainWindow(QMainWindow):
         self.result_tabs.addTab(self.analysis_rules_view, '規則說明')
         right.addWidget(self.result_tabs, 1)
         right.addWidget(button('匯出分析報告 JSON', self.export_report))
+        self.update_goal_options()
 
     def analysis_model_changed(self, *_):
-        effects = self.analysis_model.currentIndex() == 0
+        effects = self.analysis_model.currentIndex() != 1
         self.samples.setEnabled(effects)
         self.effect_context.setVisible(effects and self.state.training is None)
         self.context_hint.setVisible(effects)
         self.analysis_description.setText('設定完成後開始計算；計算規則請查看最後一個「規則說明」頁籤。')
         self.invalidate()
+        self.update_analysis_settings()
+        self.update_goal_input_visibility()
+        self.refresh_targets()
+
+    def update_analysis_settings(self,*_):
+        expanded=self.analysis_settings_toggle.isChecked();effects=self.analysis_model.currentIndex()!=1
+        self.typed_options.setVisible(expanded and self.analysis_model.currentIndex()==2)
+        self.effect_context.setVisible(expanded and effects and self.state.training is None)
+        self.context_hint.setVisible(expanded and effects)
+        self.analysis_description.setVisible(expanded)
+        self.analysis_ko_button.setVisible(expanded and effects)
+
+    def goal_choices(self,ids):
+        cards=[self.state.deck.cards[cid] for cid in ids if cid in self.state.deck.cards]
+        keys=['acquire','hold_at_end_of_turn','legally_usable','successfully_played']
+        if cards and all(c.kind in {'pokemon','basic_pokemon'} for c in cards):
+            keys+=['direct_to_field','activate_ability']
+            if all(c.kind=='pokemon' for c in cards):keys+=['evolve']
+        if cards and all(c.kind in {'basic_energy','special_energy'} or c.subtype=='寶可夢道具' for c in cards):keys+=['attach']
+        if cards and all(c.kind=='trainer' for c in cards):keys+=['resolve_effect']
+        return [(key,typed_presentation.GOALS[key]) for key in keys]
+
+    def update_goal_options(self,*_):
+        if not hasattr(self,'target_goal'):return
+        rows=[self.available.row(item) for item in self.available.selectedItems()]
+        ids=[self.ids[row] for row in rows if hasattr(self,'ids') and row<len(self.ids)]
+        selected=self.target_goal.currentData();self.target_goal.blockSignals(True);self.target_goal.clear()
+        for key,label in self.goal_choices(ids):self.target_goal.addItem(label,key)
+        position=self.target_goal.findData(selected)
+        if position>=0:self.target_goal.setCurrentIndex(position)
+        self.target_goal.blockSignals(False)
+        if not ids:
+            self._has_card_preview=False;self.target_card_info.setText('選取卡牌後顯示種類、手牌與牌庫／獎賞資訊。');self.target_image.clear();self.target_image.setText('卡圖\n未快取');self.update_goal_input_visibility();return
+        self._has_card_preview=True
+        cards=[self.state.deck.cards[cid] for cid in ids];hand=sum(self.state.zones['hand'].get(cid,0) for cid in ids)
+        if all(cid in self.state.known_deck_counts for cid in ids):
+            deck=sum(self.state.known_deck_counts[cid] for cid in ids)
+            prize=sum(self.state.pool()[cid]-self.state.known_deck_counts[cid]+self.state.zones['prize'].get(cid,0) for cid in ids)
+            counts=f'已知牌庫 {deck} 張；卡獎 {prize} 張'
+        else:
+            pool=sum(self.state.pool()[cid] for cid in ids);known_prizes=sum(self.state.zones['prize'].get(cid,0) for cid in ids)
+            counts=f'牌庫／未知獎賞合計 {pool} 張；已知獎賞 {known_prizes} 張\n分析後顯示牌庫與獎賞分布'
+        self.target_card_info.setText('／'.join(dict.fromkeys(c.name for c in cards))+'\n'+'／'.join(dict.fromkeys(category(c) for c in cards))+f' · 手牌 {hand} 張\n'+counts)
+        self.target_image.clear();self.target_image.setText('卡圖\n未快取')
+        card=cards[0];candidates=[]
+        if card.image_url and not card.image_url.startswith(('https://','http://')):candidates.append(Path(card.image_url.removeprefix('file://')))
+        for extension in ('png','jpg','jpeg','webp'):candidates.extend(self.cache_dir.glob(card.card_id+'.'+extension))
+        for path in candidates:
+            if path.is_file():
+                pix=QPixmap(str(path))
+                if not pix.isNull():self.target_image.setPixmap(pix.scaled(self.target_image.size(),Qt.AspectRatioMode.KeepAspectRatio,Qt.TransformationMode.SmoothTransformation));break
+        self.target_image.setToolTip(card.source or card.name)
+        self.update_goal_input_visibility()
+
+    def update_goal_input_visibility(self,*_):
+        if not hasattr(self,'goal_form'):return
+        typed=self.analysis_model.currentIndex()==2 if hasattr(self,'analysis_model') else True
+        self.target_preview.setVisible(typed and getattr(self,'_has_card_preview',False))
+        for control in (self.target_goal,self.target_horizon):
+            control.setVisible(typed);label=self.goal_form.labelForField(control)
+            if label:label.setVisible(typed)
+        goal=self.target_goal.currentData()
+        for widget,visible in ((self.target_destination,typed and goal in {'attach','successfully_played','evolve','activate_ability','resolve_effect'}),
+                               (self.target_ability,typed and goal in {'activate_ability','resolve_effect'})):
+            widget.setVisible(visible);label=self.goal_form.labelForField(widget)
+            if label:label.setVisible(visible)
 
     def add_target(self):
         rows = [self.available.row(i) for i in self.available.selectedItems()]
@@ -839,7 +993,9 @@ class MainWindow(QMainWindow):
         elif len(self.targets) >= 4:
             self.show_error('最多四個條件。')
         else:
-            self.targets.append(Target(frozenset(self.ids[i] for i in rows), self.minimum.value()))
+            self.targets.append(Target(frozenset(self.ids[i] for i in rows), self.minimum.value(),
+                                       goal=self.target_goal.currentData() or 'acquire',horizon=self.target_horizon.currentData(),
+                                       destination=self.target_destination.currentData() or '',ability=self.target_ability.text().strip()))
             self.refresh_targets(len(self.targets)-1)
             self.invalidate()
 
@@ -847,9 +1003,13 @@ class MainWindow(QMainWindow):
         if selected_row is None:
             selected_row = self.target_list.currentRow()
         self.target_list.clear()
+        self.target_list.setMaximumHeight(min(250,max(56,88*len(self.targets))))
         for index, t in enumerate(self.targets):
             names = '／'.join(self.state.deck.cards[cid].name for cid in sorted(t.ids))
             text = f'{names}：合計至少 {t.count} 張'
+            if self.analysis_model.currentIndex()==2:
+                goal=typed_presentation.value(getattr(t,'goal','acquire'));horizon=typed_presentation.value(getattr(t,'horizon','current_turn'))
+                text=names+'\n'+typed_presentation.GOALS.get(goal,goal)+' · '+typed_presentation.HORIZONS.get(horizon,horizon)+f' · {t.count}張'
             if all(cid in self.state.known_deck_counts for cid in t.ids):
                 deck=sum(self.state.known_deck_counts[cid] for cid in t.ids)
                 prize=sum(self.state.pool()[cid]-self.state.known_deck_counts[cid]+self.state.zones['prize'].get(cid,0) for cid in t.ids)
@@ -857,7 +1017,7 @@ class MainWindow(QMainWindow):
             item = QListWidgetItem()
             item.setData(Qt.ItemDataRole.AccessibleTextRole,text)
             item.setToolTip(text)
-            item.setSizeHint(QSize(0,48))
+            item.setSizeHint(QSize(0,84 if self.analysis_model.currentIndex()==2 else 48))
             self.target_list.addItem(item)
             row_widget = QWidget()
             row_widget.setObjectName('targetRow')
@@ -869,6 +1029,8 @@ class MainWindow(QMainWindow):
             label.setWordWrap(True)
             label.setToolTip(text)
             row_layout.addWidget(label,1)
+            edit=QPushButton('目標');edit.setObjectName(f'edit_goal_{index}');edit.clicked.connect(lambda _,position=index:self.edit_target_goal(position));edit.setVisible(self.analysis_model.currentIndex()==2)
+            row_layout.addWidget(edit)
             known=QPushButton('牌庫／卡獎')
             known.setObjectName(f'deck_counts_target_{index}')
             known.clicked.connect(lambda _,position=index:self.edit_target_deck_counts(position))
@@ -877,9 +1039,28 @@ class MainWindow(QMainWindow):
             delete.setObjectName(f'delete_target_{index}')
             delete.clicked.connect(lambda _, position=index: self.remove_target(position))
             row_layout.addWidget(delete)
+            if self.analysis_model.currentIndex()==2:
+                for control in (edit,known,delete):control.setStyleSheet('padding:3px 6px;font-size:12px;')
             self.target_list.setItemWidget(item,row_widget)
         if self.targets:
             self.target_list.setCurrentRow(min(max(0,selected_row),len(self.targets)-1))
+
+    def edit_target_goal(self,index):
+        if self.busy or not 0<=index<len(self.targets):return
+        target=self.targets[index];dialog=QDialog(self);dialog.setWindowTitle('修改目標與期限');layout=QFormLayout(dialog)
+        goal=QComboBox();horizon=QComboBox();destination=QComboBox();ability=QLineEdit(getattr(target,'ability',''));quantity=QSpinBox();quantity.setRange(1,60);quantity.setValue(target.count)
+        for key,label in self.goal_choices(target.ids):goal.addItem(label,key)
+        for key,label in typed_presentation.HORIZONS.items():horizon.addItem(label,key)
+        destination.addItem('任一合法位置','')
+        for key,label in BOARD_SLOTS.items():destination.addItem(label,key)
+        for control,raw in ((goal,typed_presentation.value(getattr(target,'goal','acquire'))),(horizon,typed_presentation.value(getattr(target,'horizon','current_turn'))),(destination,getattr(target,'destination',''))):
+            position=control.findData(raw)
+            if position>=0:control.setCurrentIndex(position)
+        for name,control in (('需求張數',quantity),('目標',goal),('期限',horizon),('指定位置',destination),('指定特性／效果',ability)):layout.addRow(name,control)
+        buttons=QDialogButtonBox(QDialogButtonBox.StandardButton.Ok|QDialogButtonBox.StandardButton.Cancel);buttons.accepted.connect(dialog.accept);buttons.rejected.connect(dialog.reject);layout.addRow(buttons)
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            self.targets[index]=replace(target,count=quantity.value(),goal=goal.currentData(),horizon=horizon.currentData(),destination=destination.currentData(),ability=ability.text().strip())
+            self.refresh_targets(index);self.invalidate()
 
     def edit_target_deck_counts(self,index):
         if self.busy or not 0<=index<len(self.targets):return
@@ -903,17 +1084,20 @@ class MainWindow(QMainWindow):
             if not self.targets:
                 raise ValueError('請先加入目標條件。')
             self.snapshot = self.state.to_dict()
-            self.target_snapshot = [{'ids': sorted(t.ids), 'count': t.count} for t in self.targets]
+            self.target_snapshot = [t.to_dict() if hasattr(t,'to_dict') else {'ids':sorted(t.ids),'count':t.count} for t in self.targets]
             context = {'turn': self.context_turn.value(), 'first_player': self.context_first.currentIndex() == 1,
                        'supporter_used': self.context_supporter.isChecked(),
-                       'abilities_used': {'moon_cycle': self.context_moon.isChecked(), 'killer': self.context_killer.isChecked()}}
+                       'abilities_used': {'moon_cycle': self.context_moon.isChecked(), 'killer': self.context_killer.isChecked()},
+                       'own_knocked_out_last_turn':self.state.turn_conditions.get('own_knocked_out_last_turn',False)}
             effective_context = context
             if self.state.training is not None:
                 effective_context={key:self.state.training.get(key,{} if key=='abilities_used' else False)
-                                   for key in ('turn','first_player','supporter_used','abilities_used')}
+                                   for key in ('turn','first_player','supporter_used','abilities_used','own_knocked_out_last_turn')}
                 context=None
             self.worker = Worker(self.state.clone(), list(self.targets), 0, 0, self.mode.currentData(),
-                                 effects=self.analysis_model.currentIndex() == 0, samples=self.samples.value(), context=context)
+                                 effects=self.analysis_model.currentIndex() != 1, samples=self.samples.value(), context=context,
+                                 typed=self.analysis_model.currentIndex()==2,statistics_mode=self.statistics_mode.currentData(),
+                                 opponent_scenario=self.opponent_scenario.currentData(),prize_draws=self.prize_draws.value())
             self.analysis_context_snapshot = context
             self.analysis_effective_context_snapshot = copy.deepcopy(effective_context)
             self.analysis_context_source_snapshot = 'training' if self.state.training is not None else 'manual'
@@ -950,6 +1134,18 @@ class MainWindow(QMainWindow):
                        'context_source':getattr(self,'analysis_context_source_snapshot',None),
                        'effect_support':result['method'], 'official_data_verified':all(
                            c.data_origin in {'official_page','normalized_energy'} for c in self.state.deck.cards.values())}
+        if result.get('typed_analysis'):
+            display_result={**result,'card_names':{cid:card.name for cid,card in self.state.deck.cards.items()}}
+            self.results.setHtml(typed_presentation.summary(result));self.combined_view.setHtml(typed_presentation.strategies(result))
+            self.order_view.setHtml(typed_presentation.strategies(result));self.paths_view.setPlainText(typed_presentation.steps(display_result))
+            self.details_view.setPlainText(typed_presentation.details(result));self.analysis_rules_view.setPlainText(typed_presentation.rules(result))
+            self.result_tabs.setTabVisible(1,True);self.result_tabs.setTabVisible(4,False);self.result_tabs.setTabVisible(5,True)
+            self.sequence_view.clear();self.result_tabs.setCurrentIndex(0);self.analysis_settings_toggle.setChecked(False)
+            self.status.setText('已依目標、期限與實際取得途徑完成分析；N/A表示不適用或未確認。')
+            if hasattr(self,'desktop_layout'):self.desktop_layout.analysis_ready()
+            try:self.repo.save_analysis(self.report)
+            except Exception as exc:self.status.setText(f'計算完成，但歷史儲存失敗：{exc}')
+            return
         self.results.setHtml(holding_summary(self.state,self.targets,result))
         self.combined_view.setHtml(combined_summary(self.state,self.targets,result['overall']))
         self.result_tabs.setTabVisible(1,result['effects'])
@@ -987,6 +1183,10 @@ class MainWindow(QMainWindow):
         self.thread = None
 
     def set_busy(self, busy):
+        if hasattr(self,'desktop_layout'):
+            self.menuBar().setEnabled(not busy)
+            for action in self.desktop_layout.toolbar.actions():action.setEnabled(not busy)
+            self.desktop_layout.cancel_action.setEnabled(busy)
         if busy:
             if not self.busy: self.previous_tab = self.tabs.currentIndex()
             self.busy = True
