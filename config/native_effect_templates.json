@@ -1,0 +1,16 @@
+{
+  "schema_version": 2,
+  "bindings": [
+    {
+      "key": "Arven's Skwovet DRI",
+      "attack": "Gnaw Through",
+      "template": "discard_tools_before_damage",
+      "expected_text": "Before doing damage, discard all Pokémon Tool cards from your opponent's Active Pokémon.",
+      "parameters": {
+        "target": "opponent_active"
+      },
+      "scope": "attack"
+    }
+  ],
+  "template_library": "effect_template_families.json"
+}

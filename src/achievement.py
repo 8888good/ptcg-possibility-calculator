@@ -37,11 +37,19 @@ def action_step(before, after, action, phase):
         cid = top_pokemon(before, source)
         key = ability_key(before.deck.cards[cid])
         step.update(card_id=cid, name=before.deck.cards[cid].name, slot=source)
-        if key in {'teal_dance','flip_script'}:
-            drawn=hand_after.copy();drawn.subtract(hand_before)
-            if key=='teal_dance':drawn[argument]+=1
+        if key=='shared_draw':
+            from .shared_effects import binding
+            cost.update(argument or {});drawn=hand_after.copy();drawn.subtract(hand_before);drawn.update(cost)
             step['drawn']=card_rows(after,drawn)
-            detail=('將1張基本草能量從手牌附到這隻寶可夢，' if key=='teal_dance' else '')+'使用'+('碧草之舞' if key=='teal_dance' else '扭轉乾坤')+f'抽{sum(r["count"] for r in step["drawn"])}張，本次抽到 '+names(step['drawn'])+'。'
+            expense=f'棄掉 {names(card_rows(before,cost))}，' if cost else ''
+            detail=f'使用{BOARD_SLOTS[source]}「{step["name"]}」的{binding(before.deck.cards[cid])["ability_name"]}；{expense}抽{sum(r["count"] for r in step["drawn"])}張。'
+        elif key in {'teal_dance','flip_script'}:
+            from .zone_effects import spec as zone_spec
+            drawn=hand_after.copy();drawn.subtract(hand_before)
+            if key=='teal_dance':
+                drawn.update(argument if isinstance(argument,dict) else {argument:zone_spec(before.deck.cards[cid])['attach_count']})
+            step['drawn']=card_rows(after,drawn)
+            detail=(f'將{zone_spec(before.deck.cards[cid])["attach_count"]}張基本{zone_spec(before.deck.cards[cid])["energy_type"]}能量從手牌附到這隻寶可夢，' if key=='teal_dance' else '')+'使用'+('碧草之舞' if key=='teal_dance' else '扭轉乾坤')+f'抽{sum(r["count"] for r in step["drawn"])}張，本次抽到 '+names(step['drawn'])+'。'
         elif key == 'moon_cycle':
             cost[argument] = 1
             drawn = hand_after.copy()
@@ -63,15 +71,20 @@ def action_step(before, after, action, phase):
             if zs['key']=='zone_stamp':
                 step['drawn']=card_rows(after,hand_after);step['returned_hand_count']=sum(hand_before.values())-1
                 detail=f'使用「{step["name"]}」；自己的其餘手牌洗回後抽{sum(hand_after.values())}張，本次抽到 '+names(step['drawn'])+'。'
-            else:detail=f'使用「{step["name"]}」；'+('查看牌庫上方最多7張後，' if zs['key']=='zone_bug' else '')+('從棄牌區回收 ' if zs['zone']=='discard' else '從牌庫檢索 ')+names(step['gained'])+'。'
+            else:detail=f'使用「{step["name"]}」；'+(f'查看牌庫上方最多{zs["look_count"]}張後，' if zs['zone']=='deck_top' else '')+('從棄牌區回收 ' if zs['zone']=='discard' else '從牌庫檢索 ')+names(step['gained'])+'。'
         elif kind=='goal_supporter':
             detail=f'使用支援者「{step["name"]}」；對手的可選擇備戰條件依設定視為成立，記錄本回合已使用。'
         elif kind in {'supporter','item_draw'} and (spec:=template(before.deck.cards[source])) and spec['key'] in {'auto_draw','auto_shuffle_draw'}:
             drawn=hand_after.copy()
-            if spec['key']=='auto_draw':drawn.subtract(hand_before);drawn[source]+=1
+            if spec['key']=='auto_draw' and spec.get('hand_action')!='discard':
+                drawn.subtract(hand_before);drawn[source]+=1
+                if isinstance(argument,dict):cost.update(argument);drawn.update(cost)
             step['drawn']=card_rows(after,drawn)
             if spec['key']=='auto_shuffle_draw':step['returned_hand_count']=sum(hand_before.values())-1
-            prefix='將其餘手牌洗回，' if spec['key']=='auto_shuffle_draw' else ''
+            if spec.get('hand_action')=='discard':
+                cost=hand_before.copy();cost[source]-=1
+                step['discarded_hand_count']=sum(cost.values())
+            prefix='將其餘手牌全部丟棄，' if spec.get('hand_action')=='discard' else '將其餘手牌洗回，' if spec['key']=='auto_shuffle_draw' else ''
             detail=f'使用'+('支援者' if spec['supporter'] else '物品')+f'「{step["name"]}」；{prefix}抽 {sum(r["count"] for r in step["drawn"])} 張，本次抽到 {names(step["drawn"])}。'
         elif kind == 'supporter':
             step['drawn'] = card_rows(after, hand_after)

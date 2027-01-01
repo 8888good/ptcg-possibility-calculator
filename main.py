@@ -14,6 +14,9 @@ def main():
     parser.add_argument('--path-session',help='載入假設路徑JSON並重算目前節點；與GUI共用相同引擎')
     parser.add_argument('--path-output',type=Path,help='事件分析同時匯出共用互動路徑，不另跑一次模擬')
     parser.add_argument('--node-state-limit',type=int,default=256,help='每個互動節點獨立保留的卡況上限')
+    parser.add_argument('--search-node-limit',type=int,default=96,help='每種喵喵限制的搜尋節點預算')
+    parser.add_argument('--search-depth',type=int,default=6,help='策略搜尋深度')
+    parser.add_argument('--search-seconds',type=int,default=4,help='每種限制搜尋秒數預算；後續統計整理另計')
     parser.add_argument('--import-deck', help='從台灣官方網站匯入牌組代碼或網址')
     parser.add_argument('--output', type=Path, help='命令列匯入的 JSON 輸出路徑')
     parser.add_argument('--target', action='append', default=[], help='版本 ID；重複指定代表 AND')
@@ -33,6 +36,7 @@ def main():
     parser.add_argument('--data-dir', type=Path, default=data_root / 'data')
     parser.add_argument('--self-check', action='store_true', help='啟動介面後自動關閉，供封裝驗證')
     parser.add_argument('--screenshot', type=Path, help='供 self-check 儲存介面截圖')
+    parser.add_argument('--native-duel',action='store_true',help='開啟獨立的 H／I／J 雙方對戰測試視窗')
     args = parser.parse_args()
     if args.path_session:
         from src.interactive_path import PathSession
@@ -82,7 +86,7 @@ def main():
                 if args.typed:
                     from src.shared_analysis import analyze as analyze_shared
                     artifact=analyze_shared(state,targets,particle_limit=args.node_state_limit,samples=args.samples,context=context,statistics_mode=args.statistics_mode,
-                        opponent_scenario=args.opponent_scenario,prize_draws=args.prize_draws)
+                        opponent_scenario=args.opponent_scenario,prize_draws=args.prize_draws,search_node_limit=args.search_node_limit,search_depth=args.search_depth,search_time_limit=args.search_seconds)
                     result=artifact.probability_report
                     if args.path_output:args.path_output.write_text(json.dumps(artifact.path_session.to_dict(),ensure_ascii=False),encoding='utf-8')
                 else:result = analyze_acquisition(state, targets, samples=args.samples,context=context)
@@ -109,7 +113,16 @@ def main():
     app = QApplication(sys.argv[:1])
     app.setStyle('Fusion')
     app.setStyleSheet(STYLE)
-    window = MainWindow(args.data_dir / 'cards.db')
+    if args.native_duel:
+        from src.native_duel_ui import NativeDuelDialog
+        try:window=NativeDuelDialog()
+        except (ValueError,RuntimeError,OSError) as exc:
+            if args.output:args.output.write_text(json.dumps({'error':str(exc)},ensure_ascii=False),encoding='utf-8')
+            if not args.self_check:
+                from PySide6.QtWidgets import QMessageBox
+                QMessageBox.warning(None,'完整對戰無法開啟',str(exc))
+            return 1
+    else:window = MainWindow(args.data_dir / 'cards.db')
     window.show()
     if args.self_check:
         from PySide6.QtCore import QTimer

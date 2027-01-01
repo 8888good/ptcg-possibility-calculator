@@ -46,11 +46,15 @@ def import_text(text, fmt='auto'):
         data = json.loads(text)
         if isinstance(data, dict) and 'schema_version' in data:
             return GameState.from_dict(data)
+        if isinstance(data, dict) and isinstance(data.get('state'), dict) and 'schema_version' in data['state']:
+            # Analysis exports embed their complete session here. Restore only
+            # that session; historical targets/results must not become current.
+            return GameState.from_dict(data['state'])
         if isinstance(data, list):
             return parse_rows(data)
         if isinstance(data, dict) and isinstance(data.get('cards'), list):
             return parse_rows(data['cards'], data.get('name', '匯入牌組'))
-        raise ValueError("JSON 須為卡牌陣列、含 cards 的牌組，或版本 1 的牌局檔。")
+        raise ValueError("JSON 須為卡牌陣列、含 cards 的牌組、版本 1 的牌局檔，或含完整 state 牌局的分析報告。")
     delimiter = '\t' if '\t' in text.splitlines()[0] else ','
     reader = csv.DictReader(io.StringIO(text), delimiter=delimiter)
     if not reader.fieldnames or not {'card_id', 'name', 'quantity'} <= set(reader.fieldnames):

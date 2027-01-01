@@ -19,6 +19,15 @@ def main():
         raise SystemExit('本封裝腳本僅適用 Windows。')
     if not args.verify_only:
         extra_data = ['--add-data', str(ROOT / 'config') + os.pathsep + 'config']
+        native=ROOT/'full_engine'
+        if (native/'dist/worker.cjs').is_file():
+            if not (native/'runtime/node.exe').is_file():
+                raise SystemExit('請先執行 python build_native_engine.py --tests --include-runtime，將完整對戰執行環境納入安裝包。')
+            for source,destination in [(native/'dist/worker.cjs','full_engine/dist'),
+                (native/'runtime','full_engine/runtime'),(native/'licenses','full_engine/licenses'),
+                (native/'THIRD_PARTY_NOTICES.md','full_engine'),(native/'LOCAL_PATCHES.md','full_engine')]:
+                extra_data+=['--add-data',str(source)+os.pathsep+destination]
+            if (native/'data').is_dir():extra_data+=['--add-data',str(native/'data')+os.pathsep+'full_engine/data']
         # The bundled Codex Python ssl module loads this runtime trust-policy
         # file next to ssl.py. Preserve it unchanged in the frozen runtime.
         # Stock Python does not require or ship this file.
@@ -55,6 +64,15 @@ def main():
                         '--screenshot', str(Path(directory) / 'startup.png')], env=env, check=True, timeout=30)
         if not (Path(directory) / 'startup.png').is_file():
             raise RuntimeError('介面截圖未產生，啟動驗證失敗。')
+        if (app_dir/'_internal/full_engine/dist/worker.cjs').is_file():
+            native_shot=Path(directory)/'native-startup.png';native_error=Path(directory)/'native-error.json'
+            result=subprocess.run([str(app_dir/'PTCG-Assistant.exe'),'--native-duel','--self-check',
+                '--data-dir',directory,'--screenshot',str(native_shot),'--output',str(native_error)],
+                env=env,check=False,timeout=45)
+            if result.returncode or not native_shot.is_file():
+                detail=native_error.read_text(encoding='utf-8') if native_error.is_file() else '未產生啟動截圖。'
+                raise RuntimeError('封裝後雙方對戰啟動失敗：'+detail)
+            print('Packaged offline dual-player engine startup verified.')
         if args.check_network:
             output = Path(directory) / 'imported.json'
             subprocess.run([str(app_dir / 'PTCG-Assistant.exe'), '--import-deck', args.check_network,

@@ -128,7 +128,7 @@ def validate_event_horizon(result,events):
     for event in events:
         if not isinstance(event,dict) or not isinstance(event.get('turn'),int):continue
         if event['turn']>last:raise ValueError('策略紀錄超出分析期限，請重新分析；未發布越界步驟。')
-        if boundary=='next_turn_start' and event['turn']>initial and event.get('kind') not in {'TurnStarted','TargetCompleted'}:
+        if boundary=='next_turn_start' and event['turn']>initial and event.get('kind') not in {'TurnStarted','TargetCompleted'} and not (event.get('kind')=='CardEffectResolved' and event.get('details',{}).get('passive')):
             raise ValueError('下回合開始（抽牌前）的紀錄包含後續行動，請重新分析。')
 
 def event_steps(events,names,target_ids):
@@ -141,8 +141,12 @@ def event_steps(events,names,target_ids):
     def rows(items):return '、'.join(label+(f' ×{count}' if count>1 else '') for label,count in Counter(name(event) for event in items).items())
     for (turn,index),group in groups.items():
         kinds={e.get('kind') for e in group};parts=[]
-        if 'TurnStarted' in kinds:lines.append(f'自己的第 {turn} 回合開始（尚未自然抽牌）。');continue
-        if 'TurnEnded' in kinds:lines.append(f'自己的第 {turn} 回合結束。');continue
+        if 'TurnStarted' in kinds:
+            lines.append(f'自己的第 {turn} 回合開始（尚未自然抽牌）。')
+            lines.extend(event_steps([e for e in group if e.get('kind')!='TurnStarted'],names,target_ids));continue
+        if 'TurnEnded' in kinds:
+            lines.extend(event_steps([e for e in group if e.get('kind')!='TurnEnded'],names,target_ids))
+            lines.append(f'自己的第 {turn} 回合結束。');continue
         acquisitions=[e for e in group if e.get('kind')=='CardAcquired']
         initial=[e for e in acquisitions if e.get('acquisition_method')=='already_in_hand' and e.get('card_id') in target_ids]
         if initial:parts.append('開始時已持有 '+rows(initial))
@@ -154,7 +158,16 @@ def event_steps(events,names,target_ids):
         if evolved:parts.append('進化為 '+rows(evolved))
         abilities=[e for e in group if e.get('kind')=='AbilityUsed']
         if abilities:parts.append('使用 '+rows(abilities)+' 的特性')
+        stadiums=[e for e in group if e.get('kind')=='StadiumEffectUsed']
+        if stadiums:parts.append('套用 '+rows(stadiums)+' 的競技場效果')
         if attachments:parts.append('附加 '+rows(attachments))
+        for event in group:
+            details=event.get('details',{});kind=event.get('kind')
+            if kind=='DamageHealed':parts.append('恢復 '+str(details.get('hp',0))+'HP')
+            elif kind=='OpponentHandReset':parts.append('對手手牌洗勻置底後抽最多3張')
+            elif kind=='PrizeBonusEnabled':parts.append('啟用白蕾雅本回合條件式加獎效果')
+            elif kind=='PrizeBonusClaimed':parts.append('依太晶擊倒情境取得額外1張獎賞，並結束本回合')
+            elif kind=='CardEffectResolved' and details.get('passive')=='overgrowth':parts.append('繁茂持續生效：每張基本草能量提供2草，不疊加')
         draws=[e for e in acquisitions if e.get('acquisition_method') in {'natural_draw','supporter_draw','item_draw','ability_draw','stadium_draw','attack_draw'}]
         if draws:
             text=('自然抽牌' if all(e.get('acquisition_method')=='natural_draw' for e in draws) else '抽牌')+f' {len(draws)} 張'

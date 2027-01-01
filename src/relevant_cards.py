@@ -30,13 +30,17 @@ class RelevantCardAnalyzer:
         for cid,c in cards.items():
             key=effect_key(c);ability=ability_key(c);s=spec(c)
             if not available(cid):continue
-            can_support=future or (supporter and not reserve_supporter)
+            can_support=future or (RuleEngine.supporter_status(state,c)[0] is True and not reserve_supporter)
             draw=key in {'lillie','auto_draw','auto_shuffle_draw','zone_stamp'}
             if draw and ((c.subtype=='支援者卡' and can_support) or (c.subtype!='支援者卡' and not t.get('item_locked',False))):
                 if key!='zone_stamp' or t.get('own_knocked_out_last_turn'):roles.setdefault(cid,set()).add('可用抽牌來源')
             if locked or not ability:continue
             active=(cid in field) or (free and not t.get('pokemon_entry_locked',False))
             if not active:continue
+            if ability=='shared_draw':
+                from .shared_effects import ability_status
+                if future or (c.kind=='basic_pokemon' and free) or any(top_pokemon(state,slot)==cid and ability_status(state,slot)[0] is True for slot in field_slots(state)):
+                    roles.setdefault(cid,set()).add('共用模板的抽牌特性來源')
             if ability=='moon_cycle' and (future or not used.get('moon_cycle')):
                 required=set(re.findall('場上有「([^」]+)」',c.effect_text))
                 if not any(x.kind=='basic_energy' and x.basic_energy_type=='鬥' and available(k) for k,x in cards.items()):continue
@@ -90,4 +94,11 @@ class RelevantCardAnalyzer:
                 if new_effect_key(c)=='rare_candy' and parent_names:reachable=needs_field
                 if reachable & roles.keys() and cid not in roles:
                     roles[cid]={'檢索／回收關鍵卡或後續資源'};changed=True
+        # Search sources can matter even when they cannot directly fetch a
+        # target. The solver generates all legal choices; this is display only.
+        for cid,c in cards.items():
+            if not available(cid):continue
+            key=effect_key(c) or new_effect_key(c);s=spec(c)
+            if key in {'ultra_ball','pokepad','gong','nest_ball'} or (s and s.get('zone') in {'deck','deck_top'}):
+                roles.setdefault(cid,set()).add('可檢索或改變牌庫組成；牌庫壓縮候選')
         return {cid:sorted(values) for cid,values in roles.items()}

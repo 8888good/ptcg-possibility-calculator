@@ -1,0 +1,548 @@
+{
+  "schema_version": 1,
+  "usage_parameters": {
+    "first_turn": {
+      "type": "boolean",
+      "default": false
+    },
+    "active_only": {
+      "type": "boolean",
+      "default": false
+    },
+    "group": {
+      "type": "string",
+      "default": ""
+    },
+    "requires_knockout_last_turn": {
+      "type": "boolean",
+      "default": false
+    }
+  },
+  "templates": {
+    "shared-draw": {
+      "label": "抽 N 張／依條件抽牌",
+      "parameters": {
+        "draw_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 0
+        },
+        "draw_mode": {
+          "type": "enum",
+          "values": [
+            "fixed",
+            "own_prizes",
+            "opponent_prizes",
+            "ancient"
+          ],
+          "default": "fixed"
+        },
+        "alternative_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 0
+        },
+        "condition_threshold": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 3
+        },
+        "condition_comparison": {
+          "type": "enum",
+          "values": [
+            "at_most",
+            "exact",
+            "at_least"
+          ],
+          "default": "at_most"
+        },
+        "tag": {
+          "type": "enum",
+          "values": [
+            "Ancient",
+            "Future"
+          ],
+          "default": "Ancient"
+        }
+      },
+      "program": {
+        "hand": "keep",
+        "draw": {
+          "mode": {
+            "$param": "draw_mode"
+          },
+          "count": {
+            "$param": "draw_count"
+          },
+          "alternative": {
+            "$param": "alternative_count"
+          },
+          "threshold": {
+            "$param": "condition_threshold"
+          },
+          "comparison": {
+            "$param": "condition_comparison"
+          },
+          "tag": {
+            "$param": "tag"
+          }
+        }
+      }
+    },
+    "shared-shuffle-draw": {
+      "label": "手牌洗回後抽 N 張",
+      "parameters": {
+        "draw_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 0
+        },
+        "draw_mode": {
+          "type": "enum",
+          "values": [
+            "fixed",
+            "own_prizes",
+            "opponent_prizes",
+            "ancient"
+          ],
+          "default": "fixed"
+        },
+        "alternative_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 0
+        },
+        "condition_threshold": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 3
+        },
+        "condition_comparison": {
+          "type": "enum",
+          "values": [
+            "at_most",
+            "exact",
+            "at_least"
+          ],
+          "default": "at_most"
+        },
+        "tag": {
+          "type": "enum",
+          "values": [
+            "Ancient",
+            "Future"
+          ],
+          "default": "Ancient"
+        }
+      },
+      "program": {
+        "hand": "shuffle",
+        "draw": {
+          "mode": {
+            "$param": "draw_mode"
+          },
+          "count": {
+            "$param": "draw_count"
+          },
+          "alternative": {
+            "$param": "alternative_count"
+          },
+          "threshold": {
+            "$param": "condition_threshold"
+          },
+          "comparison": {
+            "$param": "condition_comparison"
+          },
+          "tag": {
+            "$param": "tag"
+          }
+        }
+      }
+    },
+    "shared-discard-draw": {
+      "label": "棄 N 張或其餘全部手牌後抽 M 張",
+      "parameters": {
+        "draw_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 0
+        },
+        "draw_mode": {
+          "type": "enum",
+          "values": [
+            "fixed",
+            "own_prizes",
+            "opponent_prizes",
+            "ancient"
+          ],
+          "default": "fixed"
+        },
+        "alternative_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 0
+        },
+        "condition_threshold": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 3
+        },
+        "condition_comparison": {
+          "type": "enum",
+          "values": [
+            "at_most",
+            "exact",
+            "at_least"
+          ],
+          "default": "at_most"
+        },
+        "tag": {
+          "type": "enum",
+          "values": [
+            "Ancient",
+            "Future"
+          ],
+          "default": "Ancient"
+        },
+        "discard_mode": {
+          "type": "enum",
+          "values": [
+            "choose",
+            "all"
+          ],
+          "default": "choose"
+        },
+        "discard_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 0
+        }
+      },
+      "program": {
+        "hand": {
+          "$select": {
+            "parameter": "discard_mode",
+            "cases": {
+              "choose": "keep",
+              "all": "discard"
+            }
+          }
+        },
+        "draw": {
+          "mode": {
+            "$param": "draw_mode"
+          },
+          "count": {
+            "$param": "draw_count"
+          },
+          "alternative": {
+            "$param": "alternative_count"
+          },
+          "threshold": {
+            "$param": "condition_threshold"
+          },
+          "comparison": {
+            "$param": "condition_comparison"
+          },
+          "tag": {
+            "$param": "tag"
+          }
+        },
+        "cost": {
+          "discard_hand": {
+            "$select": {
+              "parameter": "discard_mode",
+              "cases": {
+                "choose": {
+                  "$param": "discard_count"
+                },
+                "all": 0
+              }
+            }
+          }
+        }
+      }
+    },
+    "shared-draw-until": {
+      "label": "抽至手牌 N 張",
+      "parameters": {
+        "hand_size": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 0
+        }
+      },
+      "program": {
+        "hand": "keep",
+        "draw": {
+          "mode": "until",
+          "count": {
+            "$param": "hand_size"
+          }
+        }
+      }
+    },
+    "select_cards": {
+      "label": "從指定區域選最多 N 張符合篩選的卡",
+      "parameters": {
+        "source": {
+          "type": "enum",
+          "values": [
+            "deck",
+            "deck_top",
+            "discard"
+          ],
+          "default": "deck"
+        },
+        "max_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 1
+        },
+        "look_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 0
+        },
+        "filters": {
+          "type": "array",
+          "max_items": 16,
+          "default": [],
+          "items": {
+            "type": "object",
+            "required": [
+              "kind"
+            ],
+            "properties": {
+              "kind": {
+                "type": "enum",
+                "values": [
+                  "pokemon",
+                  "basic_energy"
+                ]
+              },
+              "type": {
+                "type": "enum",
+                "values": [
+                  "Grass",
+                  "Fire",
+                  "Water",
+                  "Lightning",
+                  "Psychic",
+                  "Fighting",
+                  "Darkness",
+                  "Metal",
+                  "Dragon",
+                  "Colorless"
+                ]
+              },
+              "energy_type": {
+                "type": "enum",
+                "values": [
+                  "草",
+                  "火",
+                  "水",
+                  "雷",
+                  "超",
+                  "鬥",
+                  "惡",
+                  "鋼"
+                ]
+              },
+              "has_rule_box": {
+                "type": "boolean"
+              },
+              "stage": {
+                "type": "enum",
+                "values": [
+                  "基礎",
+                  "1階進化",
+                  "2階進化"
+                ]
+              }
+            }
+          }
+        },
+        "stages": {
+          "type": "array",
+          "max_items": 3,
+          "default": [],
+          "items": {
+            "type": "enum",
+            "values": [
+              "基礎",
+              "1階進化",
+              "2階進化"
+            ]
+          }
+        },
+        "per_stage_limit": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 0
+        }
+      },
+      "program": {
+        "zone": {
+          "$param": "source"
+        },
+        "count": {
+          "$param": "max_count"
+        },
+        "look_count": {
+          "$param": "look_count"
+        },
+        "filters": {
+          "$param": "filters"
+        },
+        "stages": {
+          "$param": "stages"
+        },
+        "per_stage_limit": {
+          "$param": "per_stage_limit"
+        }
+      }
+    },
+    "attach_energy_then_draw": {
+      "label": "附指定能量後抽 N 張",
+      "parameters": {
+        "energy_type": {
+          "type": "enum",
+          "values": [
+            "草",
+            "火",
+            "水",
+            "雷",
+            "超",
+            "鬥",
+            "惡",
+            "鋼"
+          ],
+          "default": "草"
+        },
+        "destination": {
+          "type": "enum",
+          "values": [
+            "source",
+            "own_pokemon"
+          ],
+          "default": "source"
+        },
+        "attach_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60,
+          "default": 1
+        },
+        "draw_count": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 60,
+          "default": 0
+        }
+      },
+      "program": {
+        "zone": "ability",
+        "energy_type": {
+          "$param": "energy_type"
+        },
+        "destination": {
+          "$param": "destination"
+        },
+        "attach_count": {
+          "$param": "attach_count"
+        },
+        "count": {
+          "$param": "draw_count"
+        }
+      }
+    },
+    "attach_energy_then_heal": {
+      "label": "附指定能量後恢復 H HP",
+      "parameters": {
+        "energy_type": {
+          "type": "enum",
+          "values": [
+            "草",
+            "火",
+            "水",
+            "雷",
+            "超",
+            "鬥",
+            "惡",
+            "鋼"
+          ],
+          "default": "草"
+        },
+        "destination": {
+          "type": "enum",
+          "values": [
+            "source",
+            "own_pokemon"
+          ],
+          "default": "source"
+        },
+        "attach_count": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 60,
+          "default": 1
+        },
+        "heal_amount": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 990,
+          "default": 0
+        }
+      },
+      "program": {
+        "zone": "ability",
+        "energy_type": {
+          "$param": "energy_type"
+        },
+        "destination": {
+          "$param": "destination"
+        },
+        "attach_count": {
+          "$param": "attach_count"
+        },
+        "heal_amount": {
+          "$param": "heal_amount"
+        }
+      }
+    },
+    "discard_tools_before_damage": {
+      "label": "傷害前丟棄防守寶可夢的道具",
+      "parameters": {
+        "target": {
+          "type": "enum",
+          "values": [
+            "opponent_active"
+          ],
+          "default": "opponent_active"
+        }
+      },
+      "program": {
+        "event": "attack",
+        "operation": "discard_tools",
+        "target": {
+          "$param": "target"
+        }
+      }
+    }
+  }
+}

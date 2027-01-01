@@ -110,7 +110,7 @@ def _method(before, after, data, source, original, destination, cid):
         from .advanced_effects import ability_key
         key = ability_key(before.deck.cards[source]) if source else None
         if key == 'meow_catch': return AM.DECK_SEARCH
-        if key in {'moon_cycle', 'teal_dance', 'flip_script'}: return AM.ABILITY_DRAW
+        if key in {'moon_cycle', 'teal_dance', 'flip_script','shared_draw'}: return AM.ABILITY_DRAW
     key = _effect_key(before, source)
     if key in {'ultra_ball', 'pokepad', 'gong', 'zone_bug', 'zone_dawn'}: return AM.DECK_SEARCH
     if key in {'lillie', 'auto_draw', 'auto_shuffle_draw', 'zone_stamp'}:
@@ -143,11 +143,11 @@ class EventTracker:
         # Per-copy abilities carry an exact source token; do not invent a source
         # for old global flags whose original physical source was not recorded.
         for key, value in (state.training or {}).get('abilities_used', {}).items():
-            if value and key.startswith(('teal:', 'syrup:')):
+            if value and key.startswith(('teal:', 'syrup:','shared:')):
                 token = key.split(':', 1)[1]
                 if token in self.cards:
                     self._emit(state, 'AbilityUsed', token, source_card_id=self.cards[token],
-                               details={'historical': True, 'ability': 'teal_dance' if key.startswith('teal:') else 'syrup_supply'})
+                               details={'historical': True, 'ability': 'teal_dance' if key.startswith('teal:') else 'shared_draw' if key.startswith('shared:') else 'syrup_supply'})
         return self
 
     def _emit(self, state, kind, token='', source_zone='', destination_zone='', acquisition_method=None,
@@ -221,6 +221,18 @@ class EventTracker:
         direct = [event for event in self.events[start:] if event.kind == 'CardMoved' and event.source_zone == 'deck' and event.destination_zone == 'board']
         ability = kind in {'ability', 'use_ability'}
         effect_token = source_token
+        # Ordinary hand-to-field evolution also applies Forest automatically;
+        # never require a separate activation click for a continuous Stadium.
+        if kind in {'place','play_card'} and any(e.kind=='PokemonEvolved' for e in self.events[start:]):
+            from .goal_effects import forest_override,verified_forest
+            for evo in [e for e in self.events[start:] if e.kind=='PokemonEvolved']:
+                slot=evo.details.get('destination_slot','')
+                if slot and forest_override(before,evo.card_id,slot):
+                    for forest,q in before.battlefield['stadium'].items():
+                        if not q or not verified_forest(before.deck.cards[forest]):continue
+                        token=next(t for t,z in old['locations'].items() if z=='board' and old['cards'][t]==forest)
+                        self._emit(after,'StadiumEffectUsed',token,source_card_id=forest,card_id=forest,details={'slot':slot,'evolution':evo.card_id,'continuous':True})
+                        self._emit(after,'CardEffectResolved',token,source_card_id=forest,card_id=forest,details={'success':True,'slot':slot,'evolution':evo.card_id,'continuous':True})
         if (ability or kind == 'use_stadium') and source:
             from .advanced_effects import ability_key
             tokens = [token for token, zone in old['locations'].items() if zone == 'board' and self.cards[token] == source]
@@ -233,7 +245,7 @@ class EventTracker:
                 old_used = (before.training or {}).get('abilities_used', {})
                 new_used = (after.training or {}).get('abilities_used', {})
                 token = next((key.split(':', 1)[1] for key, value in new_used.items() if value and not old_used.get(key)
-                              and key.startswith(('teal:', 'syrup:')) and key.split(':', 1)[1] in tokens), None)
+                              and key.startswith(('teal:', 'syrup:','shared:')) and key.split(':', 1)[1] in tokens), None)
             if token not in tokens: token = tokens[0] if tokens else ''
             effect_token = token
             self._emit(after, 'AbilityUsed' if ability else 'StadiumEffectUsed', token, source_card_id=source, card_id=source,
@@ -244,6 +256,16 @@ class EventTracker:
             self._emit(after, 'SupporterUsageConsumed', source_token, source_card_id=source,
                        card_id=source, details={'count': new_flags['supporter_usage_count'] - old_flags['supporter_usage_count']})
         key = _effect_key(before, source)
+        if kind=='briar_bonus':self._emit(after,'PrizeBonusClaimed',source_token,source_card_id=source,card_id=source,details={'extra_prizes':1,'turn_ends':True,'conditional':True})
+        if key=='red_card' and kind=='use_card':
+            self._emit(after,'OpponentHandReset',source_token,source_card_id=source,card_id=source,details=(after.training.get('opponent_effects') or [{}])[-1])
+        if key=='briar' and kind=='use_card':
+            self._emit(after,'PrizeBonusEnabled',source_token,source_card_id=source,card_id=source,details={'extra_prizes':1,'conditional':True})
+        if ability and source and ability_key(before.deck.cards[source])=='syrup_supply':
+            arg=data.get('argument') or {};slot=arg.get('destination',arg.get('slot','')) if isinstance(arg,dict) else ''
+            from .current_turn_effects import context
+            healed=context(before).get('damage_by_slot',{}).get(slot,0)-context(after).get('damage_by_slot',{}).get(slot,0)
+            self._emit(after,'DamageHealed',effect_token,source_card_id=source,card_id=source,details={'destination_slot':slot,'hp':healed})
         is_trainer_effect = source and before.deck.cards[source].kind == 'trainer' and kind not in {'place', 'play_card', 'attach_tool'}
         if ability or is_trainer_effect or data.get('resolved') is not None:
             if data.get('resolved') is not None: resolved = bool(data['resolved'])
@@ -251,9 +273,9 @@ class EventTracker:
                 resolved = bool(acquired or direct or any(event.kind == 'EnergyAttached' for event in self.events[start:]))
             else:
                 resolved = bool(acquired or direct or any(event.kind in {'EnergyAttached', 'PokemonEvolved', 'ToolAttached'} for event in self.events[start:])
-                                or key in {'switch', 'boss'} or kind in {'goal_supporter', 'rare_candy'})
+                                or key in {'switch', 'boss','red_card','briar'} or kind in {'goal_supporter', 'rare_candy'})
             self._emit(after, 'CardEffectResolved', effect_token, source_card_id=source, card_id=source,
-                       details={'success': resolved, 'acquired_count': len(acquired), 'direct_to_field_count': len(direct)})
+                       details={'success': resolved,'ability':ability_key(before.deck.cards[source]) if ability and source else key, 'acquired_count': len(acquired), 'direct_to_field_count': len(direct)})
         return self.events[start:]
 
     def events_for(self, target, kind=None, turn=None):

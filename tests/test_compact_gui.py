@@ -42,7 +42,7 @@ def test_window_sizes_split_scroll_menu_and_repeated_render(tmp_path,width,heigh
     count=len(w.findChildren(QTextEdit))
     for _ in range(8):shell.render();shell.zero.setChecked(not shell.zero.isChecked());shell.details_mode(not shell.detailed)
     assert len(w.findChildren(QTextEdit))==count and w.report==before
-    assert shell.strategy_table.rowCount()<=3
+    assert len(shell.recommendations.panels)==2 and not hasattr(shell,'strategy_table')
     assert shell.path_page.split.width()<=w.width()
     assert not hasattr(w,'result_tabs')
     w.close();app.processEvents()
@@ -94,7 +94,7 @@ def test_display_modes_and_horizon_use_cached_values(tmp_path):
     w.desktop_layout.details_mode(True);assert w.desktop_layout.statistics.detail_fold.button.isChecked()
     assert 'resource_cost' not in w.desktop_layout.strategy_steps.toPlainText()
     assert '{' not in w.desktop_layout.strategy_steps.toPlainText()
-    assert w.desktop_layout.strategy_table.horizontalHeaderItem(2).text()=='預期資源消耗'
+    assert len(w.desktop_layout.recommendations.panels)==2
     w.desktop_layout.details_mode(False);assert not w.desktop_layout.statistics.detail_fold.button.isChecked()
     assert r==old;w.close()
 

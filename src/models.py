@@ -154,6 +154,18 @@ class GameState:
         if not isinstance(self.turn_conditions,dict) or any(type(value) is not bool for value in self.turn_conditions.values()):raise ValueError('回合條件須為布林值。')
         if not isinstance(self.rule_context,dict):raise ValueError('規則條件格式不正確。')
         for context in (self.rule_context,self.training or {}):
+            for key in ('opponent_prizes_remaining','opponent_hand_count','opponent_deck_count'):
+                if context.get(key) is not None:
+                    integer(context[key],key)
+                    if context[key]>(6 if key=='opponent_prizes_remaining' else 60):raise ValueError(key+'超出有效張數。')
+            for key in ('tera_knockout_assumed','passive_abilities_suppressed'):
+                if key in context and type(context[key]) is not bool:raise ValueError(key+'須為布林值。')
+            if 'damage_by_slot' in context:
+                if not isinstance(context['damage_by_slot'],dict):raise ValueError('傷害紀錄須依場上位置設定。')
+                for slot,hp in context['damage_by_slot'].items():
+                    if slot not in BOARD_SLOTS or slot=='stadium':raise ValueError('傷害位置不正確。')
+                    integer(hp,'傷害')
+                    if hp%10 or hp>990:raise ValueError('傷害須為0至990且為10的倍數。')
             for key in ('supporter_usage_count','supporter_usage_limit','tool_attachment_limit'):
                 if key in context:integer(context[key],key)
             for key in ('supporter_locked','item_locked','search_locked','ability_locked','evolution_locked','stadium_locked','tool_locked','pokemon_entry_locked','bench_locked','allow_first_turn_supporter'):

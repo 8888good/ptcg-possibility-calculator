@@ -1,0 +1,94 @@
+{
+  "complete": false,
+  "official_inventory_verified": false,
+  "per_card_rules_certification_complete": false,
+  "rules_id": "7ee3df2ce87d6efc002b0db104d22356c84258cd4301d1d738616a03085a9660",
+  "loaded_native_definitions": 2531,
+  "definitions_passing_load_checks": 2529,
+  "by_mark": {
+    "I": 911,
+    "H": 842,
+    "ENERGY": 8,
+    "J": 770
+  },
+  "canonical_basic_energies": 8,
+  "traditional_nonbasic_snapshot_printings": 5033,
+  "traditional_printings_with_bindings": 3000,
+  "traditional_printings_without_bindings": 2033,
+  "bilingual_metadata_corrections": 190,
+  "requires_review": [
+    {
+      "key": "Skeledirge SSP",
+      "name": "Skeledirge",
+      "mark": "H",
+      "details": {
+        "className": "Skeledirge",
+        "customReducer": true,
+        "inlineEffect": false,
+        "templates": [],
+        "signature": "c8d1009b597c980edd70705eb8490841c41c14d5fc6c1568923472148a196253",
+        "metadataReview": {
+          "reason": "no_bilingual_confirmation",
+          "source": "https://pkmncards.com/card/skeledirge-surging-sparks-ssp-031/"
+        },
+        "needsAudit": true
+      }
+    },
+    {
+      "key": "Larry's Dunsparce MC",
+      "name": "Larry's Dunsparce",
+      "mark": "I",
+      "details": {
+        "className": "LarrysDunsparce",
+        "customReducer": true,
+        "inlineEffect": false,
+        "templates": [],
+        "signature": "6cfeb8a9e613c596e56238e6b3c9d2f3643c533ff95a1982861fafc301ec52f0",
+        "metadataReview": {
+          "reason": "no_bilingual_confirmation",
+          "source": "https://pkmncards.com/card/larrys-dunsparce-ascended-heroes-asc-163/"
+        },
+        "needsAudit": true
+      }
+    }
+  ],
+  "discovery_issues": [],
+  "duplicate_definitions": [],
+  "full_duel_probability_integration": "partial_shared_effects",
+  "shared_effect_integration": {
+    "templates": 3,
+    "available_template_families": 8,
+    "parameterized": true,
+    "native_effect_bindings": 34,
+    "traditional_effect_printings": 67,
+    "traditional_profile_printings": 3000,
+    "operations": [
+      "draw",
+      "discard_hand_then_draw",
+      "shuffle_hand_then_draw",
+      "conditional_prize_draw",
+      "ancient_count_draw",
+      "ability_draw",
+      "discard_cost_ability_draw"
+    ],
+    "consumers": [
+      "offline_duel",
+      "legacy_probability",
+      "strategy_search",
+      "interactive_path"
+    ],
+    "full_duel_probability_supported": false
+  },
+  "legacy_probability_note": "共用模板中已綁定的抽牌／手牌處理特性會實際納入原機率、兩種策略搜尋及互動路徑；其他新對戰效果仍未全面整合。",
+  "official_source_note": "官方來源曾回傳 HTTP 403，已停止擷取；社群快照不等於已核對完整官方 H/I/J 清單。",
+  "sources": {
+    "rules_engine": {
+      "repository": "https://github.com/twinleafgg/twinleafgg",
+      "commit": "4b36f32f56db149dd847e57ff75878731012f83d"
+    },
+    "card_metadata": {
+      "repository": "https://github.com/type-null/PTCG-database",
+      "commit": "18e0de2feb7a35ebe4296ede0ba6cc768961489b"
+    }
+  }
+}

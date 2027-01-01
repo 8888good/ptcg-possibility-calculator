@@ -10,16 +10,20 @@ def normalized(text):
 
 @lru_cache(maxsize=8192)
 def template(card):
+    from .current_turn_effects import effect_key as current_key
+    current=current_key(card)
+    if current:return {'key':current,'supporter':current=='briar','label':'對手手牌置底抽3張（含條件）' if current=='red_card' else '本回合太晶擊倒加獎1張（條件式）'}
     from .zone_effects import spec as zone_spec
     zone=zone_spec(card)
     if zone and zone['zone']!='ability':return zone
     if card.kind!='trainer' or card.subtype not in {'物品卡','支援者卡'}:return None
+    from .shared_effects import trainer_spec
+    shared=trainer_spec(card)
+    if shared:return shared
     text=normalized(card.effect_text)
-    match=re.fullmatch(r'從自己的牌庫抽出([1-9])張卡。',text)
-    if match:return {'key':'auto_draw','count':int(match[1]),'supporter':card.subtype=='支援者卡','label':'抽'+match[1]+'張'}
-    match=re.fullmatch(r'將自己的手牌全部放回牌庫並重洗。然後,從牌庫抽出([1-9])張卡。',text)
-    if match and card.subtype=='支援者卡':
-        return {'key':'auto_shuffle_draw','count':int(match[1]),'supporter':True,'label':'手牌洗回後抽'+match[1]+'張'}
+    from .duel_templates import legacy_draw_spec
+    generic=legacy_draw_spec(card)
+    if generic:return generic
     from .training import EFFECTS
     from .advanced_effects import EXTRA_EFFECTS
     for key,(name,known) in {**EFFECTS,**EXTRA_EFFECTS}.items():
@@ -35,24 +39,39 @@ def auto_key(card):
     return spec['key'] if spec else None
 
 
-def apply_draw_template(state,cid):
+def apply_draw_template(state,cid,discard=None):
     from . import training as core
     from .goal_progress import ensure,move
     spec=template(state.deck.cards[cid])
     if not spec or spec['key'] not in {'auto_draw','auto_shuffle_draw'}:raise ValueError('未辨識的抽牌模板。')
     t=state.training
-    if spec['supporter'] and (t.get('supporter_used') or (t['turn']==1 and t['first_player'])):
+    from .shared_effects import first_turn_allowed,draw_count,draw_status,cost_options
+    if spec['supporter'] and (t.get('supporter_used') or (t['turn']==1 and t['first_player'] and not first_turn_allowed(state.deck.cards[cid]))):
         raise ValueError('本回合不能再使用支援者，或為先攻首回合。')
+    count=draw_count(state,cid) if spec.get('shared_template') else spec['count']
+    if spec.get('shared_template'):
+        allowed,reason=draw_status(state,cid)
+        if allowed is not True:raise ValueError(reason)
+        if (discard or {}) not in cost_options(state,cid):raise ValueError('請選擇符合此效果棄牌張數的手牌。')
     if not state.deck_size() and (spec['key']=='auto_draw' or sum(state.zones['hand'].values())<=1):
         raise ValueError('沒有可抽取的牌，不能使用此效果。')
     new=state.clone();ensure(new);new.training.pop('bench_trigger',None)
     move(new,cid,'hand','discard',used=True);new.zones['hand'][cid]-=1
     new.zones['discard'][cid]=new.zones['discard'].get(cid,0)+1
+    for held,q in (discard or {}).items():
+        move(new,held,'hand','discard',q)
+        new.zones['hand'][held]-=q;new.zones['discard'][held]=new.zones['discard'].get(held,0)+q
     if spec['key']=='auto_shuffle_draw':
         for held,q in list(new.zones['hand'].items()):
             move(new,held,'hand','deck',q);new.training['deck_order'].extend([held]*q)
         new.zones['hand']={};core.shuffle_deck(new)
-    drawn=core.draw_into_hand(new,spec['count'])
+    elif spec.get('hand_action')=='discard':
+        for held,q in list(new.zones['hand'].items()):
+            if not q:continue
+            move(new,held,'hand','discard',q)
+            new.zones['discard'][held]=new.zones['discard'].get(held,0)+q
+        new.zones['hand']={}
+    drawn=core.draw_into_hand(new,count)
     if spec['supporter']:new.training['supporter_used']=True
     core.log(new,f'使用{state.deck.cards[cid].name}（自動模板）：抽{len(drawn)}張。')
     new.validate();return new
@@ -82,15 +101,21 @@ def support_rows(state):
     for cid,card in state.deck.cards.items():
         key=effect_key(card);spec=template(card);ability=ability_key(card)
         status='未支援';reason='效果尚未納入模擬；仍可作關鍵卡計算抽取機率。'
-        if card.kind=='basic_energy':status='已支援';reason='基本能量與已支援代價。'
+        from .goal_effects import verified_forest
+        if verified_forest(card):status='已支援';reason='持續進化規則：草系剛進場／剛進化後可再進化成正確的草系階段，自己首回合除外；拖曳、策略與互動路徑共用，無須發動按鈕。'
+        elif card.kind=='basic_energy':status='已支援';reason='基本能量與已支援代價。'
         elif key:
             status='已支援';reason=('自動模板：'+spec['label']) if spec else '完整卡文符合已支援效果。'
             if key in {'switch'}:status='部分支援';reason='可手動使用；機率策略不主動使用此效果。'
             if key=='zone_stamp':status='部分支援';reason='依昏厥按鈕處理自己洗手抽5張；不處理對手手牌。'
+            if key=='stretcher':reason='從棄牌區回收1張寶可夢（包含規則寶可夢）或基本能量；物品消耗、回收後續均納入分析。'
+            if key=='zone_lana':reason='從棄牌區回收合計最多3張非規則寶可夢與基本能量；支援者次數、實際複本和回收後續均納入分析。'
         elif card.kind in {'pokemon','basic_pokemon'}:
             p=profile(card);status='部分支援'
             reason=('特性已支援；攻擊與傷害未模擬。' if ability else '抽取／入場可處理；其他特性及攻擊未自動實作。')
-            if ability=='syrup_supply':reason='手牌附能已支援；恢復HP與攻擊未模擬，取得關鍵卡策略不主動使用此純附能效果。'
+            from .current_turn_effects import passive_key
+            if ability=='syrup_supply':reason='每隻每回合附草能量到己方寶可夢並恢復最多30HP；傷害可在本回合效果條件設定。'
+            if passive_key(card):reason='繁茂持續特性已支援：每張基本草能量提供2草，不重複疊加；無須發動按鈕。'
             if not p:reason+=' 尚缺屬性／規則框資料。'
             elif p.get('has_rule_box') is None:reason+=' 屬性已讀取，規則框仍待核對。'
         elif tower(card):status='部分支援';reason='已納入對喵喵ex的封鎖，其他對象未完整模擬。'

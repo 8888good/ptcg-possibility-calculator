@@ -1,0 +1,61 @@
+{
+  "schema_version": 1,
+  "scope": "closed_effect_programs",
+  "templates": [
+    {
+      "id": "search_pokemon",
+      "pattern": "從自己的牌庫選擇(?:最多)?([1-9])張寶可夢卡,?(?:在給對手看過後)?加入手牌。並且重洗牌庫。",
+      "program": [{"op": "choose_cards", "side": "self", "source": "deck", "destination": "hand", "filter": "pokemon", "min": 0, "max": {"$capture": 1, "as": "int"}}, {"op": "shuffle", "side": "self"}]
+    },
+    {
+      "id": "search_basic_energy",
+      "pattern": "從自己的牌庫選擇(?:最多)?([1-9])張基本能量卡,?(?:在給對手看過後)?加入手牌。並且重洗牌庫。",
+      "program": [{"op": "choose_cards", "side": "self", "source": "deck", "destination": "hand", "filter": "basic_energy", "min": 0, "max": {"$capture": 1, "as": "int"}}, {"op": "shuffle", "side": "self"}]
+    },
+    {
+      "id": "recover_basic_energy",
+      "pattern": "從自己的棄牌區選擇(?:最多)?([1-9])張基本能量卡,?(?:在給對手看過後)?加入手牌。",
+      "program": [{"op": "choose_cards", "side": "self", "source": "discard", "destination": "hand", "filter": "basic_energy", "min": 1, "max": {"$capture": 1, "as": "int"}}]
+    },
+    {
+      "id": "draw_fixed",
+      "pattern": "(?:從自己的牌庫|從牌庫)?抽出?([1-9])張卡。",
+      "program": [{"op": "draw", "side": "self", "count": {"$capture": 1, "as": "int"}}]
+    },
+    {
+      "id": "shuffle_hand_draw",
+      "pattern": "將自己的手牌全部放回牌庫並重洗。然後,從牌庫抽出([1-9])張卡。",
+      "program": [{"op": "hand_to_deck", "side": "self"}, {"op": "shuffle", "side": "self"}, {"op": "draw", "side": "self", "count": {"$capture": 1, "as": "int"}}]
+    },
+    {
+      "id": "discard_hand_draw",
+      "pattern": "將自己的手牌全部丟棄,從牌庫抽出([1-9])張卡。",
+      "program": [{"op": "discard_hand", "side": "self"}, {"op": "draw", "side": "self", "count": {"$capture": 1, "as": "int"}}]
+    },
+    {
+      "id": "draw_until",
+      "pattern": "(?:從自己的牌庫|從牌庫)抽卡直到自己的手牌滿([1-9])張為止。",
+      "program": [{"op": "draw", "side": "self", "until": {"$capture": 1, "as": "int"}}]
+    },
+    {
+      "id": "heal_source",
+      "pattern": "將這隻寶可夢恢復「?(\\d+)」?HP。",
+      "program": [{"op": "heal", "target": "source", "amount": {"$capture": 1, "as": "int"}}]
+    },
+    {
+      "id": "recoil",
+      "pattern": "這隻寶可夢也受到(\\d+)點傷害。",
+      "program": [{"op": "damage", "target": "source", "amount": {"$capture": 1, "as": "int"}, "weakness": false}]
+    },
+    {
+      "id": "switch_own_active",
+      "pattern": "將自己的戰鬥寶可夢與備戰寶可夢互換。",
+      "program": [{"op": "switch", "side": "self"}]
+    },
+    {
+      "id": "cannot_attack_next_turn",
+      "pattern": "在下個自己的回合,這隻寶可夢無法使用招式。",
+      "program": [{"op": "mark", "target": "source", "key": "cannot_attack_next", "value": true}]
+    }
+  ]
+}

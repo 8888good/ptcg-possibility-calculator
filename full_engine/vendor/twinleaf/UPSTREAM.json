@@ -1,0 +1,6 @@
+{
+  "repository": "https://github.com/twinleafgg/twinleafgg",
+  "commit": "4b36f32f56db149dd847e57ff75878731012f83d",
+  "declared_license": "MIT",
+  "included": "server TypeScript/JSON only; no media, network server or account data"
+}

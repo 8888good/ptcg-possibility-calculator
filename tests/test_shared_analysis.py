@@ -7,38 +7,45 @@ from src.probability import Target
 from src.interactive_path import PathSession
 from test_interactive_path import scenario,draw_action
 
+def without_ids(value):
+    if isinstance(value,dict):return {k:without_ids(v) for k,v in value.items() if k!='analysis_id'}
+    if isinstance(value,list):return [without_ids(v) for v in value]
+    return value
+
 @pytest.fixture
 def shared():return analyze(scenario(prizes=2),[Target(frozenset({'g'}))],samples=30,particle_limit=16)
 
 def test_one_run_preserves_existing_statistics_and_same_root(shared,monkeypatch):
     report=shared.probability_report;p=shared.path_session
-    assert report==analyze_typed(shared.initial_state,p.targets,samples=30)
+    assert without_ids(report)==without_ids(analyze_typed(shared.initial_state,p.targets,samples=30,particle_limit=16))
     assert p.current.analysis['selected']==report['goal_probability']
-    assert len(p.current.particles)<=16 and p.cap==16 and len(p.sample_worlds)==30
+    assert len(p.current.particles)<=16 and p.cap==16 and sum(x.weight for x in p.current.particles)==1 and len(shared.decision_graph.roots)==2
     assert p.seed==report['seed'] and shared.state_cache is p.cache
     monkeypatch.setattr('src.interactive_path.run_turn',lambda *a:pytest.fail('cached root reran simulation'))
     assert p.evaluate(30)['selected']==report['goal_probability']
-    assert shared.analysis_metadata['root_source']=='same_statistics_trials'
+    assert shared.analysis_metadata['root_source']=='same_strategy_search'
 
 def test_weighted_child_success_matches_parent_same_policy(shared,monkeypatch):
-    p=shared.path_session;p.act(draw_action(p));parent=p.current;baseline=parent.analysis
-    catalog=p.branch_catalog(full=True)
-    assert catalog['coverage']==1
+    from test_strategy36 import draw_state
+    p=analyze(draw_state(),[Target(frozenset({'g'}))],samples=30,particle_limit=16).path_session
+    p.act(draw_action(p));parent=p.current;baseline=p.evaluate(30)
+    catalog=p.branch_catalog(full=True);assert catalog['coverage']==1
     weighted=0
     for row in catalog['rows']:
         child=p.fork();child.draw(row['specified']);result=child.evaluate(30)
-        assert result['source']=='shared_trials' and result['policy']==baseline['policy']
+        assert result['source']=='strategy_search'
         assert child.current.branch_probability==row['probability']
         weighted+=float(row['probability'])*result['selected']
     assert weighted==pytest.approx(baseline['selected'])
-    assert parent.analysis==baseline and shared.probability_report['goal_probability']==p.nodes['1'].analysis['selected']
+    assert parent.analysis==baseline
+
 
 def test_shared_save_load_and_no_history_weight_mutation(shared):
     p=shared.path_session;weights=[x.weight for x in p.current.particles]
     p.act(draw_action(p));row=p.branch_catalog()['rows'][0];p.draw(row['specified'])
     assert [x.weight for x in p.nodes['1'].particles]==weights
     restored=PathSession.from_dict(json.loads(json.dumps(p.to_dict())))
-    assert restored.evaluate(30)==p.current.analysis
+    assert restored.evaluate(30)==p.evaluate(30)
     assert restored.analysis_id==shared.analysis_id
     assert restored.current.graph_cursor==p.current.graph_cursor
 
@@ -121,4 +128,4 @@ def test_cli_exports_shared_path_with_same_run(tmp_path,monkeypatch):
     monkeypatch.setattr('sys.argv',['main.py','--state',str(state),'--typed','--target','g','--samples','4','--output',str(report),'--path-output',str(path)])
     assert main.main()==0
     raw=json.loads(report.read_text(encoding='utf-8'));s=PathSession.from_dict(json.loads(path.read_text(encoding='utf-8')))
-    assert s.current.analysis['selected']==raw['goal_probability'] and len(s.sample_worlds)==4 and len(s.current.particles)==1
+    assert s.current.analysis['selected']==raw['goal_probability'] and len(s.current.particles)==1 and len(s.strategy_comparison['restrictions'])==2

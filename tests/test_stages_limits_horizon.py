@@ -72,17 +72,22 @@ def test_each_node_has_its_own_budget_and_merges_equivalent_worlds():
     assert len(merged.particles)==1 and not merged.distribution_info['resampled'] and merged.exact
 
 def test_shared_trial_ledger_does_not_consume_node_budget_or_change_statistics():
-    s=scenario(prizes=2);targets=[Target(frozenset({'g'}))]
+    # Shared analysis now uses one joint belief and two policies, not N copies
+    # of the six old heuristic rollouts. The node cap still applies everywhere.
+    from test_strategy36 import draw_state
+    from test_shared_analysis import without_ids
+    s=draw_state();targets=[Target(frozenset({'g'}))]
     a=analyze(s,targets,samples=25,particle_limit=3);p=a.path_session
-    assert len(p.current.particles)<=3 and len(p.sample_worlds)==25
-    assert a.probability_report==analyze_typed(s,targets,samples=25)
-    p.act(next(x for x in p.legal_actions() if x[1]=='d'))
+    assert len(p.current.particles)<=3 and a.analysis_metadata['search_tasks']==2
+    assert without_ids(a.probability_report)==without_ids(analyze_typed(s,targets,samples=25,particle_limit=3))
+    p.act(next(x for x in p.legal_actions() if x[1]=='d'));parent=p.evaluate(25)['selected']
     catalog=p.branch_catalog(full=True);assert catalog['coverage']==1
-    weighted=0;parent=p.current.analysis['selected']
+    weighted=0
     for row in catalog['rows']:
         branch=p.fork();branch.draw(row['specified']);assert len(branch.current.particles)<=3
         weighted+=float(row['probability'])*branch.evaluate(2)['selected']
     assert weighted==pytest.approx(parent)
+
 
 def test_current_scope_never_begins_next_turn_and_marks_unanalyzed(monkeypatch):
     def forbidden(*args,**kwargs):pytest.fail('current-turn scope crossed boundary')

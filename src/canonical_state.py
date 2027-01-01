@@ -9,7 +9,7 @@ from collections import Counter,defaultdict
 from functools import lru_cache
 from hashlib import sha256
 import json
-from .version import APP_VERSION
+from .version import APP_VERSION,RULES_REVISION
 
 def encode(value):return json.dumps(value,ensure_ascii=False,sort_keys=True,separators=(',',':'))
 
@@ -73,7 +73,7 @@ def state_key(particle):
     for rows in snapshots.values():
         for row in rows:
             if 'per_card_acquisitions' in row:row['per_card_acquisitions'].sort(key=encode)
-    payload=dict(version=APP_VERSION,catalogue=catalogue(tuple(state.deck.cards[k] for k in sorted(state.deck.cards))),
+    payload=dict(version=APP_VERSION,rules_revision=RULES_REVISION,catalogue=catalogue(tuple(state.deck.cards[k] for k in sorted(state.deck.cards))),
         counts=state.deck.counts,zones={z:{k:q for k,q in v.items() if q} for z,v in state.zones.items()},
         unknown_prizes=state.unknown_prizes,known_deck_counts=state.known_deck_counts,battlefield=state.battlefield,
         rules=clean(context),conditions=state.turn_conditions,training=clean({k:v for k,v in t.items() if k not in ignored}),
@@ -83,4 +83,6 @@ def state_key(particle):
         goals=[x.to_dict() for x in trial.targets],initial_turn=trial.initial_turn,snapshots=snapshots,
         completed=clean(sorted(trial.tracker._completed)),ended=sorted(trial.tracker._ended_turns),resources=trial.resources,
         limitations=sorted(trial.limitations),extra_progress=clean({k:v for k,v in gp.items() if k not in {'cards','locations','deck','prizes','used','not_prize'}}))
+    payload['resource_history']=clean([(e.card_id,e.token,e.source_zone,e.destination_zone,e.turn,e.action_index)
+        for e in trial.tracker.events if e.kind=='CardMoved' and (e.destination_zone in {'discard','lost'} or e.source_zone in {'discard','lost'})])
     return sha256(encode(payload).encode()).hexdigest()

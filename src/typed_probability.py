@@ -50,6 +50,17 @@ class Trial:
 
     def see(self,state):
         turn=state.training['turn'];progress=state.training['goal_progress']
+        from .current_turn_effects import passive_key,passive_active
+        from .advanced_effects import field_slots,top_pokemon
+        for slot in field_slots(state):
+            cid=top_pokemon(state,slot)
+            if not passive_key(state.deck.cards[cid]) or not passive_active(state,cid):continue
+            from .zone_effects import source_token
+            token=source_token(state,slot)
+            marker=(turn,(cid,),0,'passive','',slot,token)
+            if marker not in self.tracker._completed:
+                self.tracker._completed.add(marker)
+                self.tracker._emit(state,'CardEffectResolved',token,source_card_id=cid,details={'success':True,'passive':'overgrowth','slot':slot})
         for i,target in enumerate(self.targets):
             goal=target.goal if target.goal in {TG.ACTIVATE_ABILITY,TG.RESOLVE_EFFECT} else TG.SUCCESSFULLY_PLAYED
             locations=(progress['locations']['board']+progress['locations']['hand']) if goal in {TG.ACTIVATE_ABILITY,TG.RESOLVE_EFFECT} else progress['locations']['hand']
@@ -98,10 +109,14 @@ class Trial:
         attached=_event_tokens(events,target,{'EnergyAttached','ToolAttached'},period,target.destination)
         abilities=_event_tokens(events,target,{'AbilityUsed'},period,target.destination)
         if target.ability:
-            from .rule_engine import ability_matches
-            abilities={e.token for e in events if e.token in abilities and ability_matches(e.details.get('ability',''),target.ability)}
+            from .rule_engine import ability_matches,matches_ability
+            def requested_power(e):
+                return matches_ability(state.deck.cards[e.card_id],target.ability) if e.details.get('ability')=='shared_draw' else ability_matches(e.details.get('ability') or e.details.get('passive'),target.ability)
+            abilities={e.token for e in events if e.token in abilities and requested_power(e)}
         resolved={e.token for e in events if e.card_id in target.ids and e.kind=='CardEffectResolved' and
                   e.details.get('success',True) and (period is None or e.turn==period) and e.token}
+        if target.ability:
+            resolved={e.token for e in events if e.token in resolved and e.kind=='CardEffectResolved' and requested_power(e)}
         direct={e.token for e in events if e.card_id in target.ids and e.kind=='CardMoved' and e.source_zone=='deck' and
                 e.destination_zone=='board' and (period is None or e.turn==period)}
         usable=set()
@@ -167,6 +182,8 @@ class GoalPolicy(Policy):
         super().__init__(state,targets,mode,allow_meow=allow_meow,order=order)
         self.trial=trial;self.entry_priority=entry
         self.option_filter=self.permitted
+        self._evolution_goals=[t for t in self.targets if t.goal in {TG.EVOLVE,TG.SUCCESSFULLY_PLAYED,TG.ACTIVATE_ABILITY,TG.RESOLVE_EFFECT} and any(state.deck.cards[k].kind=='pokemon' for k in t.ids)]
+        self._evolution_setup_cache={}
 
     def permitted(self,state,action):
         kind,source,_=action
@@ -190,6 +207,35 @@ class GoalPolicy(Policy):
             if not cid or RuleEngine.legality(state,cid,'activate_ability',source)[0] is not True:return False
         return True
 
+    def evolution_setup_names(self,state):
+        """Verified ancestors needed by field goals, using public zones only."""
+        if not self._evolution_goals:return set()
+        from .advanced_effects import profile
+        key=tuple(sorted(top_pokemon(state,slot) for slot in field_slots(state)))
+        if key in self._evolution_setup_cache:return self._evolution_setup_cache[key]
+        field={state.deck.cards[top_pokemon(state,slot)].name for slot in field_slots(state)}
+        needed=set()
+        for target in self._evolution_goals:
+            if sum(1 for slot in field_slots(state) if top_pokemon(state,slot) in target.ids)>=target.count:continue
+            frontier=[profile(state.deck.cards[cid]).get('evolves_from') for cid in target.ids if profile(state.deck.cards[cid])]
+            seen=set()
+            while frontier:
+                name=frontier.pop()
+                if not name or name in seen or name in field:continue
+                seen.add(name)
+                parents=[c for c in state.deck.cards.values() if c.name==name and profile(c)]
+                if not parents:continue
+                needed.add(name);frontier.extend(profile(c).get('evolves_from') for c in parents)
+        self._evolution_setup_cache[key]=needed;return needed
+
+    def value(self,state,cid):
+        score=super().value(state,cid);names=self.evolution_setup_names(state)
+        card=state.deck.cards[cid]
+        if card.name in names and sum(q for k,q in state.zones['hand'].items() if state.deck.cards[k].name==card.name)<1:score+=60
+        from .goal_effects import verified_forest
+        if names and verified_forest(card) and not any(q and verified_forest(state.deck.cards[k]) for k,q in state.battlefield['stadium'].items()):score+=40
+        return score
+
     def action(self,state):
         # Respect the entry trigger before any other action closes it.
         if state.training.get('bench_trigger'):
@@ -210,9 +256,14 @@ class GoalPolicy(Policy):
                     if actions:return actions[0]
             # Establish a known evolution ancestor without assuming an
             # unverified species name or bypassing evolution timing.
-            if target.goal in {TG.EVOLVE,TG.SUCCESSFULLY_PLAYED}:
-                from .advanced_effects import profile
-                parents={profile(state.deck.cards[cid]).get('evolves_from') for cid in target.ids if profile(state.deck.cards[cid])}
+            if target.goal in {TG.EVOLVE,TG.SUCCESSFULLY_PLAYED,TG.ACTIVATE_ABILITY,TG.RESOLVE_EFFECT}:
+                parents=self.evolution_setup_names(state)
+                from .goal_effects import verified_forest
+                if parents:
+                    for cid,q in state.zones['hand'].items():
+                        if q and verified_forest(state.deck.cards[cid]):
+                            actions=RuleEngine.legal_actions(state,cid,'successfully_played')
+                            if actions:return actions[0]
                 for cid,q in state.zones['hand'].items():
                     if q and state.deck.cards[cid].name in parents:
                         actions=RuleEngine.legal_actions(state,cid,'successfully_played',protected_ids=protected)
@@ -230,7 +281,14 @@ class GoalPolicy(Policy):
             actions=RuleEngine.legal_actions(state,cid,'successfully_played',protected_ids=protected)
             if key=='rare_candy':actions=[a for a in actions if any(a[2]['evolution'] in t.ids and t.goal in {TG.EVOLVE,TG.SUCCESSFULLY_PLAYED} for t in self.targets)]
             if actions:return actions[0]
-        return super().action(state)
+        action=super().action(state)
+        if action:return action
+        from .current_turn_effects import bonus_actions
+        options=bonus_actions(state)
+        if options:
+            options.sort(key=lambda a: -(self.value(state,a[2]['known_prize']) if a[2].get('known_prize') else 0))
+            return options[0]
+        return None
 
     def selected(self,state):
         values=[]
@@ -246,12 +304,18 @@ class GoalPolicy(Policy):
 
 def canonical_action(state,action):
     kind,source,argument=action
-    if kind in {'play_card','use_card','use_ability','attach_tool','nest_ball','rare_candy','use_stadium'}:
+    if kind in {'play_card','use_card','use_ability','attach_tool','nest_ball','rare_candy','use_stadium','briar_bonus'}:
         return action
     if kind=='place':return ('play_card',source,argument)
     if kind=='ability':
         cid=top_pokemon(state,source)
+        if ability_key(state.deck.cards[cid])=='shared_draw':
+            return ('use_ability',cid,dict(slot=source,**({'discard':argument} if argument else {})))
+        if isinstance(argument,dict):return ('use_ability',cid,dict(slot=source,attachment_cost=argument))
         return ('use_ability',cid,dict(slot=source,energy=argument))
+    if kind in {'supporter','item_draw'}:
+        from .shared_effects import program
+        if program(state.deck.cards[source],'trainer'):return ('use_card',source,{'discard':argument} if argument else {})
     options=dict(discard=argument) if kind=='search' else dict(target=argument)
     return ('use_card',source,options)
 
@@ -259,12 +323,16 @@ def execute_action(state,action,policy):
     action=canonical_action(state,action)
     from .analysis_trace import record
     record('action',action)
+    if action[0]=='briar_bonus':
+        from .current_turn_effects import claim_bonus
+        return claim_bonus(state,action[2].get('known_prize'))
     return RuleEngine.execute(state,action,selector=lambda paid,ids:policy.best(paid,ids))
 
 
 def run_turn(state,policy,cancel=None):
     failures=set()
     for _ in range(96):
+        if state.training.get('_path_ended'):return state,False
         if cancel and cancel():raise InterruptedError('分析已取消。')
         policy.trial.see(state)
         if policy.selected(state):return state,False
@@ -288,6 +356,8 @@ def begin_next(state,trial,opponent):
     record('action',('next_turn','',None))
     before=state;new=state.clone();t=new.training
     trial.tracker.observe(before,new,('turn_end','',None))
+    from .current_turn_effects import reset_turn
+    reset_turn(new)
     t['turn']+=1;t['supporter_used']=False;t['supporter_usage_count']=0;t['abilities_used']={}
     t['energy_attached']=False;t['stadium_played']=False;t['own_knocked_out_last_turn']=False
     t['goal_progress']['used']=[];t.pop('bench_trigger',None)
@@ -355,6 +425,13 @@ class Accumulator:
             else:self.examples.append(example)
 
     def report(self,state,samples,statistics_mode,prizes):
+        def rate(value):
+            value=float(value)/samples
+            # Weighted exact branches can sum to 1+2e-16; this corrects only
+            # arithmetic drift, never rounds strategy objectives for ranking.
+            if abs(value-1)<1e-12:return 1.
+            if -1e-12<value<0:return 0.
+            return value
         result=[]
         for i,target in enumerate(self.targets):
             deadlines={}
@@ -364,9 +441,9 @@ class Accumulator:
                     template={**dict(self.rows[i]['current_turn']),**{k:None for k in self.null[i]['current_turn']},**{k:dict(v) for k,v in self.methods[i]['current_turn'].items()}}
                     deadlines[horizon]=unavailable_breakdown(template)
                     continue
-                row={key:None if key in self.null[i][horizon] else value/samples for key,value in self.rows[i][horizon].items()}
+                row={key:None if key in self.null[i][horizon] else rate(value) for key,value in self.rows[i][horizon].items()}
                 for key in self.null[i][horizon]:row[key]=None
-                for key,counter in self.methods[i][horizon].items():row[key]={m.value:counter[m.value]/samples for m in AM}
+                for key,counter in self.methods[i][horizon].items():row[key]={m.value:rate(counter[m.value]) for m in AM}
                 for route in row['first_methods']:
                     if route in {'attack_draw','stadium_draw','direct_to_bench','direct_to_field'} or (route=='prize_acquisition' and not prizes):
                         for key in ('first_methods','ever_methods','completion_methods'):row[key][route]=None
@@ -374,7 +451,7 @@ class Accumulator:
                     # Union events within each route category are accumulated
                     # separately below; do not add supporter/item/ability draws.
                     for key in ('direct_draw','deck_search','discard_recovery','other_acquisition','already_in_hand','prize_acquisition'):
-                        row[key]=self.rows[i][horizon].get('ever_'+key,0)/samples
+                        row[key]=rate(self.rows[i][horizon].get('ever_'+key,0))
                 if not prizes:row['prize_acquisition']=None
                 deadlines[horizon]=row
             cats={category(state.deck.cards[cid]) for cid in target.ids}
@@ -396,109 +473,31 @@ class Accumulator:
             examples=self.examples,limitations=sorted(self.limits),limited_trials=self.caps,
             conditional_next_success=self.rescue/self.fail_current if self.fail_current and not self.rescue_unknown else None)
 
+    def add_weighted(self,trial,state,mode,capped,weight):
+        """Aggregate a complete policy's joint leaves, including failed outcomes."""
+        weight=float(weight)
+        row=Accumulator(self.targets);row.add(trial,state,mode,capped)
+        self.analyzed.update(row.analyzed);self.limits.update(row.limits)
+        for key in ('good','unknown','fail_current','rescue','rescue_unknown','caps','sup_used'):setattr(self,key,getattr(self,key)+weight*getattr(row,key))
+        for key in ('target_fail','target_rescue','target_rescue_unknown'):
+            for i,value in enumerate(getattr(row,key)):getattr(self,key)[i]+=weight*value
+        for key,value in row.resources.items():self.resources[key]+=weight*value
+        for i in range(len(self.targets)):
+            for h in DEADLINES:
+                self.null[i][h].update(row.null[i][h])
+                for key,value in row.rows[i][h].items():self.rows[i][h][key]+=weight*value
+                for group,counter in row.methods[i][h].items():
+                    for key,value in counter.items():self.methods[i][h][group][key]+=weight*value
+        if row.examples and (len(self.examples)<2 or (row.examples[0]['success'] is True and not any(x['success'] is True for x in self.examples))):
+            example={**row.examples[0],'branch_probability':float(weight)}
+            if len(self.examples)>=3:self.examples[-1]=example
+            else:self.examples.append(example)
+
 
 @calculation
 def analyze_typed(state,targets,mode='AND',samples=1000,seed=20261127,context=None,cancel=None,
-                  statistics_mode='first',opponent_scenario='none',prize_draws=0,collector=None,analysis_horizon=None):
-    work('驗證牌組與遊戲狀態')
-    from .deck_knowledge import analysis_state
-    state=analysis_state(state);state.validate();validate_targets(state,targets,mode)
-    from .analysis_horizon import AnalysisHorizon
-    boundary=AnalysisHorizon.for_targets(targets,analysis_horizon)
-    if type(samples) is not int or not 1<=samples<=20000:raise ValueError('試算次數須為1至20000。')
-    if statistics_mode not in {'first','ever'}:raise ValueError('未知的取得途徑統計模式。')
-    if opponent_scenario not in {'none','supporter_locked_next'}:raise ValueError('未知的對手干擾情境。')
-    if type(prize_draws) is not int or not 0<=prize_draws<=state.unknown_prizes+sum(state.zones['prize'].values()):raise ValueError('假設取獎張數超出剩餘獎賞。')
-    if (state.training or {}).get('pending_search'):raise ValueError('請先完成待處理的檢索。')
-    configs=[]
-    for allow,entry,title in ((False,'draw_first','不使用喵喵ex'),(True,'meow_first','允許喵喵ex，優先檢索來源'),(True,'draw_first','允許喵喵ex，優先抽牌來源')):
-        for order,order_title in (('ability_first','特性優先'),('supporter_first','支援者優先')):
-            configs.append((allow,entry,order,title+'／'+order_title))
-    # Absence from the complete catalogue proves these switches cannot affect
-    # any action. Keep six reports, but reuse complete paired trials, not the
-    # best outcome from several strategies.
-    has_meow=any(ability_key(c)=='meow_catch' for c in state.deck.cards.values())
-    has_preference=any(ability_key(c) or '支援者' in c.subtype for c in state.deck.cards.values())
-    actual_trials=policy_cache_hits=0
-    accumulators=[Accumulator(targets) for _ in configs];rng=random.Random(seed)
-    restrictions=('supporter_usage_count','supporter_usage_limit','supporter_locked','item_locked','ability_locked','bench_locked','evolution_locked','stadium_locked','tool_locked','search_locked','pokemon_entry_locked','energy_attachment_locked','allow_first_turn_supporter','tool_attachment_limit')
-    public=dict(state.rule_context);public.update(state.turn_conditions);public.update(context or {});public.update(state.training or {})
-    deck_distributions=[Counter() for _ in targets];prize_distributions=[Counter() for _ in targets]
-    ordered_belief=None
-    if state.rule_context.get('known_deck_top') or state.rule_context.get('known_deck_bottom'):
-        # Optional public ordering was introduced with path application. Reuse
-        # its conditional hidden belief; the ordinary sampling path is unchanged.
-        from .interactive_path import PathSession
-        ordered_session=PathSession(state,targets,mode,context,seed=seed,cancel=cancel)
-        ordered_belief=ordered_session.current
-    completed=0;nodes=0
-    work('建立未知牌庫、獎賞與策略清單')
-    for _ in range(samples):
-        if cancel and cancel():raise InterruptedError('分析已取消。')
-        if ordered_belief is None:sampled=sample_world(state,rng,context)
-        else:
-            sampled=rng.choices(ordered_belief.particles,[float(p.weight) for p in ordered_belief.particles],k=1)[0].state.clone()
-            from .goal_progress import ensure
-            gp=ensure(sampled);order=sampled.training.get('_path_order',{});pairs=list(zip(sampled.training['deck_order'],gp['deck']))
-            a=len(order.get('top',[]));b=len(pairs)-len(order.get('bottom',[]));middle=pairs[a:b];rng.shuffle(middle);pairs=pairs[:a]+middle+pairs[b:]
-            sampled.training['deck_order']=[k for k,_ in pairs];gp['deck']=[t for _,t in pairs];sampled.training['seed']=rng.getrandbits(64)
-        dc=Counter(sampled.training['deck_order']);pc=Counter(sampled.training['prizes'])+Counter(sampled.zones['prize'])
-        for index,target in enumerate(targets):
-            deck_distributions[index][sum(dc[cid] for cid in target.ids)]+=1
-            prize_distributions[index][sum(pc[cid] for cid in target.ids)]+=1
-        for key in restrictions:
-            if key in public:sampled.training[key]=deepcopy(public[key])
-        if collector:collector.world(sampled)
-        paired={}
-        for config_index,(config,accumulator) in enumerate(zip(configs,accumulators)):
-            if collector:collector.begin()
-            allow,entry,order,_=config
-            identity=(allow if has_meow else False,entry if has_meow else '',order if has_preference else '')
-            if identity in paired:
-                world,trial,capped,trace=paired[identity];policy_cache_hits+=1
-                if collector:collector.events=trace
-            else:
-                world=sampled.clone();trial=Trial(world,targets)
-                for _prize in range(prize_draws):
-                    from .analysis_trace import record
-                    record('action',('prize','',None))
-                    before=world;world=take_prize(world);trial.observe(before,world,('prize','',None))
-                policy=GoalPolicy(state,targets,mode,trial,allow,order,entry)
-                world,capped=finish_horizon(world,policy,boundary,opponent_scenario,cancel);actual_trials+=1
-                paired[identity]=(world,trial,capped,collector.events if collector else None)
-            # Record overlapping route unions without summing per-method rates.
-            for rows in trial.snapshots.values():
-                for row in rows:
-                    ever=row['ever_methods']
-                    row.update(ever_direct_draw=any(ever[m.value] for m in DRAW_METHODS),
-                        ever_deck_search=ever[AM.DECK_SEARCH.value],ever_discard_recovery=ever[AM.DISCARD_RECOVERY.value],
-                        ever_prize_acquisition=ever[AM.PRIZE_ACQUISITION.value],ever_other_acquisition=ever[AM.OTHER.value],ever_already_in_hand=ever[AM.ALREADY_IN_HAND.value])
-            accumulator.add(trial,world,mode,capped)
-            if collector:collector.finish(config_index,trial,mode)
-            completed+=1;nodes+=len(trial.tracker.events)
-            work('執行策略模擬',completed,samples*len(configs),nodes)
-    work('整理策略與機率統計',nodes=nodes)
-    strategies=[]
-    for i,(config,accumulator) in enumerate(zip(configs,accumulators)):
-        report=accumulator.report(state,samples,statistics_mode,prize_draws)
-        for index,target_report in enumerate(report['targets']):
-            target_report.update(deck_count_distribution={str(k):v/samples for k,v in sorted(deck_distributions[index].items())},
-                prize_count_distribution={str(k):v/samples for k,v in sorted(prize_distributions[index].items())})
-        report.update(id=f'policy_{i}',title=config[3],samples=samples,confidence=wilson(accumulator.good,samples) if not accumulator.unknown else None)
-        strategies.append(report)
-    best=max(strategies,key=lambda r:(r['goal_probability'] if r['goal_probability'] is not None else -1,-r['resource_cost'].get('actions',0)))
-    return dict(typed_analysis=True,app_version=APP_VERSION,method='typed-events-v1',effects=True,mode=mode,samples=samples,seed=seed,
-        initial_turn=public.get('turn',1),
-        analysis_horizon=boundary.value,analyzed_deadlines=list(boundary.deadlines),
-        optimization=dict(actual_policy_trials=actual_trials,policy_cache_hits=policy_cache_hits,policy_results=samples*len(configs)),
-        statistics_mode=statistics_mode,opponent_scenario=opponent_scenario,prize_draws=prize_draws,
-        targets=best['targets'],strategies=strategies,recommended_strategy=best['id'],goal_probability=best['goal_probability'],
-        conditional_next_success=best['conditional_next_success'],
-        assumptions=['所有欄位來自同一整套策略；比較已列出的公開資訊策略，不逐次挑成功結果，也不代表窮舉所有最佳行動。',
-            '下回合開始為重設回合限制後、尚未自然抽牌；下回合分析包含1張自然抽牌，累積指從分析開始至下回合結束。',
-            '預設不模擬對手行動；下回合數值以選定的對手干擾情境為條件。招式、勝負與未辨識效果不推定為成功。',
-            '未提供到期資訊的既有限制或例外上限視為持續生效；不推測對手牌組或未建模卡文的解除時機。',
-            '假設取獎為行動前可取得指定張數的條件式試算，並非預測攻擊擊倒或比賽勝率；未啟用時取獎指標為N/A。',
-            '首次模式：需求1張按首次上手來源互斥分類；多張需求按補足不同實體副本的最後取得途徑分類。曾經模式可重疊，不可相加。',
-            '直接從牌庫進場不計入上手；已用、丟棄、洗回與原已持有分別以實體副本及事件追蹤。未知使用效果顯示N/A。']+
-            (['已知牌庫頂端／底端已條件化；可能牌況上限256，超過時採近似後驗抽樣。'] if ordered_belief is not None else []))
+                  statistics_mode='first',opponent_scenario='none',prize_draws=0,collector=None,analysis_horizon=None,
+                  particle_limit=256,search_node_limit=96,search_depth=6,search_time_limit=4):
+    from .strategy_search import analyze
+    return analyze(state,targets,mode,samples,seed,context,cancel,statistics_mode,opponent_scenario,prize_draws,collector,analysis_horizon,
+                   particle_limit,search_node_limit,search_depth,search_time_limit)

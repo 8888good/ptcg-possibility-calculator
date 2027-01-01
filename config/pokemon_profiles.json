@@ -112,5 +112,16 @@
     "effect_hash": "a68400145e150dbfb66f05f335463ef8705a4799690f3f5029b4841fbc48ffa8",
     "verified_date": "2026-11-28",
     "verification": "official_card_image"
+  },
+  "TW-10907": {
+    "name": "蜜集大蛇ex",
+    "source": "https://asia.pokemon-card.com/tw/card-search/detail/10907/",
+    "type": "Grass",
+    "stage": "2階進化",
+    "evolves_from": "裹蜜蟲",
+    "has_rule_box": true,
+    "effect_hash": "ad6a1367ec79abce47bb0f5fb99c8c732b55b09c6af18effa877450ed240453e",
+    "verified_date": "2026-12-09",
+    "verification": "official_evolution_branch"
   }
 }

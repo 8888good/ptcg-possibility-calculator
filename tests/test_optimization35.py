@@ -50,7 +50,7 @@ def test_snapshot_deep_immutable_roundtrip_names_and_no_private_order():
 def test_shared_ledger_survives_count_merge_and_cache_is_real():
     a=analyze(scenario(),[Target(frozenset({'g'}))],samples=8,particle_limit=2)
     p=a.path_session
-    assert len(p.current.particles)==1 and len(p.sample_worlds)==8
+    assert len(p.current.particles)==1 and sum(x.weight for x in p.current.particles)==1 and a.analysis_metadata['search_tasks']==2
     assert p.current.analysis['selected']==a.probability_report['goal_probability']
     p.state_summary();old=p.cache.statistics()['hits'];p.state_summary()
     assert p.cache.statistics()['hits']==old+1

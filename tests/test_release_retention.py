@@ -50,3 +50,13 @@ def test_latest_source_and_user_data_archive_cannot_be_selected_as_obsolete(tmp_
         (tmp_path/name).mkdir()
     plan=inventory(tmp_path,'1.2',extra_names=['PTCG-Strategy-Assistant','牌局資料保留-2026-11-28.zip'])
     assert not plan['remove']
+
+
+def test_decimal_dpi_screenshots_obey_checkpoint_retention(tmp_path):
+    for version in ('3.5','3.6','3.7'):
+        for dpi in ('1.25','1.5'):
+            (tmp_path/f'PTCG-path-1024x768-{dpi}-{version}.png').touch()
+    plan=inventory(tmp_path,'3.7')
+    assert {p['name'] for p in plan['remove']}=={
+        'PTCG-path-1024x768-1.25-3.6.png','PTCG-path-1024x768-1.5-3.6.png'}
+    assert len(plan['keep'])==4

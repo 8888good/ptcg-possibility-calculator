@@ -29,7 +29,7 @@ class AnalysisProgressWidget(QWidget):
         if d.get('total_work'):parts.append(f"模擬 {d['completed_work']}／{d['total_work']}（策略試驗）")
         if d.get('processed_nodes'):
             stage=d.get('stage','')
-            parts.append(f"已記錄路徑節點 {d['processed_nodes']}" if '共用' in stage else f"已檢查分支候選 {d['processed_nodes']}" if stage.startswith('列舉') else f"已追蹤事件 {d['processed_nodes']}（非搜尋樹節點）")
+            parts.append(f"已記錄路徑節點 {d['processed_nodes']}" if '共用' in stage else f"已搜尋決策節點 {d['processed_nodes']}" if stage.startswith('搜尋') else f"已檢查分支候選 {d['processed_nodes']}" if stage.startswith('列舉') else f"已追蹤事件 {d['processed_nodes']}（非搜尋樹節點）")
         else:parts.append('搜尋節點：此模式未提供完整樹節點總數')
         if d.get('estimated_remaining_seconds') is not None:parts.append(f"估計剩餘 {d['estimated_remaining_seconds']:.0f} 秒（依目前速度）")
         self.detail.setText('  ·  '.join(parts))

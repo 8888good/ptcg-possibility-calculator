@@ -1,3 +1,72 @@
+3.7 current-build cleanup and deployment validation — 2027-01-01
+
+Final targeted regression:120 passed in98.81s (retention, shared/parameterized templates, native bridge, recovery/Forest, GUI/menu, selected-card probability).
+Native rules:39 passed,0 failed.
+Windows rebuild:main and native-duel startup passed.
+Frozen source verification:75 application modules and main match current source bytecode.
+Frozen exact probabilities:Carmine7/9; discard2/draw3=8/15; conditional-threshold2=14/15.
+Backup:21 SQLite databases passed integrity checks;142 JSON/CSV/database files archived and ZIP hashes verified. Private backup is retained locally and excluded from GitHub.
+One initial parallel run reached the search time budget in a recovery fixture; isolated rerun and final120-test run passed. Search estimates can depend on the configured time budget.
+Scope:this is targeted regression, not a new full-suite run. Prior parameterized validation240 Python/39 native tests is retained below and in outputs/parameterized-effects-validation.json. Full H/I/J coverage and full-duel probability integration remain incomplete.
+
+---------------- Earlier validation records ----------------
+3.7 selected-card draw probability — 2026-12-16
+
+Targeted regression:33 passed in48.24s (selected-card probability, interactive paths, buttons, progress/UI).
+Final fixed-footer layout check:6 passed in10.18s (selected-card preview, execution buttons and multi-size stage footer).
+One-or-more probability includes multiple copies; prior observations and known top/bottom order respected.
+Changing other quantity fields does not change the selected-card probability; exact result confirmation remains validated separately.
+
+---------------- Previous3.7 tests ----------------
+3.7 same-version session-import update — 2026-12-15
+
+Targeted regression:27 passed (session import, model import, menu dispatch and UI).
+Actual root4.json and application4.json:GUI import succeeded with6/7 hand cards respectively.
+New packaged Windows executable:both actual files accepted; all application module bytecode matches source; desktop startup passed.
+Original data/exports are preserved; analysis wrappers restore state only, not old results or targets.
+
+---------------- Previous3.7 tests ----------------
+3.7 same-version recovery/Forest update — 2026-12-10
+
+Full final-source regression:482 passed in 3410.54s.
+Native Qt recovery selection, cancel, shared Forest drag handler and two-mode joint analysis verified.
+Details:RECOVERY-3.7.md. Executable/source bytecode, startup and five numerical fixtures verified separately.
+
+---------------- Previous3.7 tests ----------------
+3.7 — 2026-12-09
+
+Full regression: 470 passed in 304.08s.
+New current-turn effect suite:24 cases. Native Windows Qt dialogs/buttons pass.
+New effects use actual card text and shared physical transitions; no attack/KO prediction.
+Isolated Red Card→Lillie exact1 vs blocked8/9; conditional Briar prize1/2; no continuation after bonus.
+Detailed report:EFFECTS-3.7.md. Frozen source bytecode and native/source fixtures verified separately in outputs/qa37.
+
+---------------- Previous release ----------------
+3.6 — 2026-12-08
+
+Full regression: 446 passed in 221.78s.
+Final-source affected-area regression: 32 passed in 42.23s.
+Windows Python3.12.14 / PySide6; automated suite uses offscreen Qt.
+Command: python -m pytest -q --disable-warnings --maxfail=2
+
+PASS: exactly two independently optimized restriction modes; no forced-use third search.
+PASS: raw probability then cumulative physical discard/lost consumption; ties retained.
+PASS: actual verified Meow effect usage, conditional usage and forbidden-effect policy.
+PASS: exact draw 3/30=10%; optimal non-target thinning then draw 3/29 with consumption4.
+PASS: move/play deduplication, recovery/re-use and separate field investments.
+PASS: shared immutable inputs, canonical cached continuation and deadline behavior.
+PASS: real Qt mouse events reproduce old lost-transition bug; fixed legal transition survives estimate timeout; duplicate clicks do not duplicate child; invalid transition recovers.
+PASS: native Qt 125%/150% at four viewport targets, primary controls visible and staged choices work. Actual work-area-limited dimensions recorded in outputs/qa36.
+Native GUI checks use QTest events on real Windows widgets, not an OS-global foreground coordinate click.
+PASS: clean PyInstaller desktop startup. All bundled application-module and main bytecode match final source.
+PASS: native executable and source exact fixture both return10%, two restriction modes, actual consumption, first action, target and shared interactive path.
+
+Bounded large-case search is explicitly best found, not proved globally optimal. Approximate min/max cover evaluated outcomes. No corrected confidence interval is claimed.
+Benchmark median: old0.4746s vs new4.9911s; Python allocation peak1,926,153 vs12,622,808bytes. Added search is slower and uses more memory. Sampled80% vs85% does not prove accuracy or true improvement.
+Obsolete six-heuristic UI/Monte-Carlo ledger assertions migrated to two-policy joint-distribution semantics; card-rule and numerical checks retained.
+Details: STRATEGY-3.6.md, REQUIREMENTS-3.6.md; raw logs under work and artifacts under outputs/qa36.
+
+---------------- Previous release ----------------
 3.5 — 2026-12-07
 
 Full regression: 434 passed in 278.42s.

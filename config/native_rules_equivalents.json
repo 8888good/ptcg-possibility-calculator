@@ -1,0 +1,90 @@
+{
+  "schema_version": 1,
+  "equivalents": [
+    {
+      "native_text": "Toss 3 coins. For each heads, pick an Energy attached to your opponent's Active Pokémon and discard it.",
+      "source_text": "Flip 3 coins. For each heads, discard an Energy from your opponent’s Active Pokémon.",
+      "source": "https://pkmncards.com/card/hydreigon-30th-celebration-30c-099/"
+    },
+    {
+      "native_text": "Your opponent's Active Pokemon is now Poisoned and Asleep.",
+      "source_text": "Your opponent’s Active Pokémon is now Asleep and Poisoned.",
+      "source": "https://pkmncards.com/card/erikas-vileplume-ex-ascended-heroes-asc-003/"
+    },
+    {
+      "native_text": "Discard all Energy from this Pokémon. This attack also does 90 damage to 1 of your opponent's Benched Pokémon. (Don't apply Weakness and Resistance for Benched Pokémon.)",
+      "source_text": "Discard all Energy from this Pokémon, and this attack also does 90 damage to 1 of your opponent’s Benched Pokémon. (Don’t apply Weakness and Resistance for Benched Pokémon.)",
+      "source": "https://pkmncards.com/card/ns-darmanitan-scarlet-violet-promos-svp-181/"
+    },
+    {
+      "native_text": "If your opponent's Active Pokémon has any damage counters on it, this attack does 80 more damage.",
+      "source_text": "If your opponent’s Active Pokémon already has any damage counters on it, this attack does 80 more damage.",
+      "source": "https://pkmncards.com/card/larrys-rufflet-ascended-heroes-asc-173/"
+    },
+    {
+      "native_text": "Your opponent switches their Active Pokémon with 1 of their Benched Pokémon.",
+      "source_text": "Switch out your opponent’s Active Pokémon to the Bench. (Your opponent chooses the new Active Pokémon.)",
+      "source": "https://pkmncards.com/card/metagross-chaos-rising-cri-061/"
+    },
+    {
+      "native_text": "The Pokémon in play that has the least HP remaining, except for this Pokémon, is Knocked Out. (If there are multiple Pokémon, choose 1.)",
+      "source_text": "Choose a Pokémon in play (yours or your opponent’s) that has the least HP remaining, except for this Pokémon, and it is Knocked Out.",
+      "source": "https://pkmncards.com/card/inteleon-mega-evolution-meg-142/"
+    },
+    {
+      "native_text": "This attack does 40 damage for each Pokémon Tool attached to all Pokemon in play.",
+      "source_text": "This attack does 40 damage for each Pokémon Tool attached to all Pokémon.",
+      "source": "https://pkmncards.com/card/bronzong-phantasmal-flames-pfl-072/"
+    },
+    {
+      "native_text": "Flip a coin until you get tails. This attack does 20 damage times the number of heads.",
+      "source_text": "Flip a coin until you get tails. This attack does 20 damage for each heads.",
+      "source": "https://pkmncards.com/card/jigglypuff-phantasmal-flames-pfl-076/"
+    },
+    {
+      "native_text": "If you have less than 5 Benched Pokémon, this attack does nothing.",
+      "source_text": "If you have 4 or fewer Benched Pokémon, this attack does nothing.",
+      "source": "https://pkmncards.com/card/victini-white-flare-wht-172/"
+    },
+    {
+      "native_text": "Once during your turn, if this Pokémon is on your Bench, you may discard the bottom card of your deck. If you do, discard all cards attached to this Pokémon and put it on top of your deck.",
+      "source_text": "Once during your turn, if this Pokémon is on your Bench, you may discard the bottom card of your deck. If you do, discard all cards from this Pokémon and put this Pokémon on top of your deck.",
+      "source": "https://pkmncards.com/card/mistys-psyduck-destined-rivals-dri-193/"
+    },
+    {
+      "native_text": "Discard the top 7 cards of your deck. This attack does 70 damage times the amount of Misty's Pokémon you find there.",
+      "source_text": "Discard the top 7 cards of your deck, and this attack does 70 damage for each Misty’s Pokémon that you discarded in this way.",
+      "source": "https://pkmncards.com/card/mistys-gyarados-destined-rivals-dri-049/"
+    },
+    {
+      "native_text": "Your opponent reveals the top 10 cards of their deck. You may choose an attack from a Pokemon you find there and use it as this attack. Your opponent shuffles the revealed cards back into their deck.",
+      "source_text": "Reveal the top 10 cards of your opponent’s deck. You may choose an attack from a Pokémon you find there and use it as this attack. Shuffle the revealed cards into your opponent’s deck.",
+      "source": "https://pkmncards.com/card/team-rockets-persian-ex-scarlet-violet-promos-svp-218/"
+    },
+    {
+      "native_text": "This attack foes 60 damage for each Energy attached to all of your opponent's Pokémon.",
+      "source_text": "This attack does 60 damage for each Energy attached to all of your opponent’s Pokémon.",
+      "source": "https://pkmncards.com/card/leafeon-ex-prismatic-evolutions-pre-144/"
+    },
+    {
+      "native_text": "This Pokémon's attacks do 50 more damage to your opponent's Active Pokémon that have an Ability.",
+      "source_text": "Attacks used by this Pokémon do 50 more damage to your opponent’s Active Pokémon that has an Ability (before applying Weakness and Resistance).",
+      "source": "https://pkmncards.com/card/galvantula-shrouded-fable-sfa-002/"
+    },
+    {
+      "native_text": "If you go first, you can use this attack on your first turn. Search your deck for a card that evolves from this Pokémon and put it onto this Pokémon to evolve it. Then, shuffle your deck.",
+      "source_text": "If you go first, you can use this attack during your first turn. Search your deck for a card that evolves from this Pokémon and put it onto this Pokémon to evolve it. Then, shuffle your deck.",
+      "source": "https://pkmncards.com/card/exeggcute-surging-sparks-ssp-001/"
+    },
+    {
+      "native_text": "This Pokémon does 60 damage to itself.",
+      "source_text": "This Pokémon also does 60 damage to itself.",
+      "source": "https://pkmncards.com/card/koraidon-ex-temporal-forces-tef-120/"
+    },
+    {
+      "native_text": "Search your deck for up to 3 [D] Pokémon, reveal them, and put them into your hand. Shuffle your deck afterward.",
+      "source_text": "Search your deck for up to 3 {D} Pokémon, reveal them, and put them into your hand. Then, shuffle your deck.",
+      "source": "https://pkmncards.com/card/purrloin-white-flare-wht-055/"
+    }
+  ]
+}

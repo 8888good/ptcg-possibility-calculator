@@ -100,7 +100,7 @@ class Worker(QObject):
     failure_ready=Signal(str,str)
 
     def __init__(self, state, targets, current, extra, mode, effects=False, samples=1000, context=None,
-                 typed=False,statistics_mode='first',opponent_scenario='none',prize_draws=0,particle_limit=256):
+                 typed=False,statistics_mode='first',opponent_scenario='none',prize_draws=0,particle_limit=256,search_node_limit=96,search_depth=6,search_time_limit=4):
         super().__init__()
         self.args = (state, targets, current, extra, mode)
         self.effects, self.samples, self.context = effects, samples, context
@@ -108,6 +108,7 @@ class Worker(QObject):
         self.cancel_event = threading.Event()
         self.analysis_id=uuid.uuid4().hex
         self.particle_limit=particle_limit
+        self.search_node_limit=search_node_limit;self.search_depth=search_depth;self.search_time_limit=search_time_limit
 
     def run(self):
         from .analysis_progress import ProgressReporter,reporting
@@ -120,7 +121,7 @@ class Worker(QObject):
                     from .shared_analysis import analyze
                     result=analyze(state,targets,analysis_id=self.analysis_id,particle_limit=self.particle_limit,input_snapshot=getattr(self,'input_snapshot',None),mode=mode,samples=self.samples,context=self.context,
                                          cancel=self.cancel_event.is_set,statistics_mode=self.statistics_mode,
-                                         opponent_scenario=self.opponent_scenario,prize_draws=self.prize_draws)
+                                         opponent_scenario=self.opponent_scenario,prize_draws=self.prize_draws,search_node_limit=self.search_node_limit,search_depth=self.search_depth,search_time_limit=self.search_time_limit)
                 else:
                     result=analyze_acquisition(state, targets, mode=mode, effects=self.effects,
                                               samples=self.samples, context=self.context, cancel=self.cancel_event.is_set)
@@ -181,7 +182,7 @@ class MainWindow(QMainWindow):
         title = QLabel(f'PTCG 牌組機率研究室 {APP_VERSION}')
         title.setObjectName('title')
         layout.addWidget(title)
-        subtitle = QLabel('H / I / J 實體卡範圍  ·  賽前練習與賽後分析  ·  第一階段 MVP')
+        subtitle = QLabel('H / I / J 實體卡範圍  ·  賽前練習與賽後分析  ·  機率分析與策略練習')
         subtitle.setObjectName('sub')
         layout.addWidget(subtitle)
         self.metrics = QLabel()
@@ -330,9 +331,18 @@ class MainWindow(QMainWindow):
             self.show_error(exc)
 
     def training_action(self, action):
-        handlers = {'turn': begin_turn, 'draw': draw_one, 'prize': take_prize, 'reveal': reveal_prizes}
+        from .current_turn_effects import claim_bonus
+        handlers = {'turn': begin_turn, 'draw': draw_one, 'prize': take_prize, 'reveal': reveal_prizes,'briar_bonus':claim_bonus}
         try:
-            candidate = handlers[action](self.state)
+            if action=='briar_bonus' and any(self.state.zones['prize'].values()):
+                from .current_turn_effects import bonus_actions
+                actions=bonus_actions(self.state)
+                if not actions:raise ValueError('請先使用白蕾雅並設定本回合太晶擊倒情境。')
+                labels=['未知獎賞' if not a[2] else self.state.deck.cards[a[2]['known_prize']].name for a in actions]
+                label,ok=QInputDialog.getItem(self,'白蕾雅額外獎賞','選擇額外取得的獎賞（取完結束本回合）',labels,0,False)
+                if not ok:return
+                candidate=claim_bonus(self.state,actions[labels.index(label)][2].get('known_prize'))
+            else:candidate = handlers[action](self.state)
             self.commit(candidate)
             self.status.setText(candidate.training['log'][-1])
         except ValueError as exc:
@@ -366,7 +376,10 @@ class MainWindow(QMainWindow):
         try:
             require_training(self.state, allow_pending=True)
             if not self.state.training.get('pending_search'):
-                dialog = EffectDialog(self, self.state, selected_card if isinstance(selected_card, str) else None)
+                if isinstance(selected_card,str) and selected_card in self.state.deck.cards and effect_key(self.state.deck.cards[selected_card]) in {'stretcher','zone_lana'}:
+                    from .recovery_ui import RecoveryDialog
+                    dialog=RecoveryDialog(self,self.state,selected_card)
+                else:dialog = EffectDialog(self, self.state, selected_card if isinstance(selected_card, str) else None)
                 if dialog.exec() != QDialog.DialogCode.Accepted:
                     return
                 self.commit(dialog.value())
@@ -388,12 +401,36 @@ class MainWindow(QMainWindow):
             if top_pokemon(self.state, slot) != cid:
                 raise ValueError('請使用該位置最上層寶可夢的特性。')
             energy = None
+            if ability_key(self.state.deck.cards[cid])=='shared_draw':
+                from .shared_effects import program
+                n=program(self.state.deck.cards[cid],'ability').get('cost',{}).get('discard_hand',0)
+                if n:
+                    remain=dict(self.state.zones['hand']);cost={}
+                    for i in range(n):
+                        ids=[k for k,q in remain.items() if q]
+                        if not ids:raise ValueError('手牌不足以支付此特性的棄牌代價。')
+                        labels=[self.state.deck.cards[k].name+f' ×{remain[k]} [{k}]' for k in ids]
+                        selected,ok=QInputDialog.getItem(self,'特性棄牌代價',f'選擇第 {i+1}／{n} 張要丟棄的手牌',labels,0,False)
+                        if not ok:return
+                        picked=ids[labels.index(selected)];cost[picked]=cost.get(picked,0)+1;remain[picked]-=1
+                    energy=cost
             if ability_key(self.state.deck.cards[cid]) in {'moon_cycle','teal_dance','syrup_supply'}:
-                kind='鬥' if ability_key(self.state.deck.cards[cid])=='moon_cycle' else '草'
+                from .zone_effects import spec as zone_spec
+                kind='鬥' if ability_key(self.state.deck.cards[cid])=='moon_cycle' else zone_spec(self.state.deck.cards[cid])['energy_type']
                 ids = [k for k,q in self.state.zones['hand'].items() if q and self.state.deck.cards[k].kind == 'basic_energy' and self.state.deck.cards[k].basic_energy_type == kind]
                 if not ids: raise ValueError('手牌沒有可使用的基本'+kind+'能量。')
                 labels = [self.state.deck.cards[k].name+' ['+k+']' for k in ids]
-                if len(ids) == 1:
+                n=zone_spec(self.state.deck.cards[cid])['attach_count'] if ability_key(self.state.deck.cards[cid])!='moon_cycle' else 1
+                if n>1:
+                    remain={k:self.state.zones['hand'][k] for k in ids};cost={}
+                    if sum(remain.values())<n:raise ValueError('手牌沒有足夠數量的指定基本能量。')
+                    for i in range(n):
+                        available=[k for k,q in remain.items() if q];choices=[self.state.deck.cards[k].name+f' ×{remain[k]} [{k}]' for k in available]
+                        selected,ok=QInputDialog.getItem(self,'特性附加能量',f'選擇第 {i+1}／{n} 張能量',choices,0,False)
+                        if not ok:return
+                        chosen=available[choices.index(selected)];remain[chosen]-=1;cost[chosen]=cost.get(chosen,0)+1
+                    energy=cost
+                elif len(ids) == 1:
                     energy = ids[0]
                 else:
                     selected, ok = QInputDialog.getItem(self, '特性能量', '選擇一張基本'+kind+'能量（月光循環丟棄；碧草之舞附加）', labels, 0, False)
@@ -402,7 +439,7 @@ class MainWindow(QMainWindow):
             destination=None
             if ability_key(self.state.deck.cards[cid])=='syrup_supply':
                 positions=[s for s in BOARD_SLOTS if s!='stadium' and top_pokemon(self.state,s)]
-                label,ok=QInputDialog.getItem(self,'附加基本草能量','選擇己方寶可夢（僅處理附能）',[BOARD_SLOTS[s] for s in positions],0,False)
+                label,ok=QInputDialog.getItem(self,'熟成充能','選擇己方寶可夢：附基本草能量並恢復最多30HP',[BOARD_SLOTS[s] for s in positions],0,False)
                 if not ok:return
                 destination=positions[[BOARD_SLOTS[s] for s in positions].index(label)]
             self.commit(resolve_ability(self.state, slot, energy,destination))
@@ -425,7 +462,9 @@ class MainWindow(QMainWindow):
                     if source == 'stadium' and tower(card):
                         QMessageBox.information(self, '持續效果', '火箭隊的監視塔已自動使場上無屬性寶可夢失去特性，不需要另行發動。')
                     else:
-                        self.activate_ability(source, cid)
+                        from .goal_effects import verified_forest
+                        if source=='stadium' and verified_forest(card):QMessageBox.information(self,'活力森林：持續效果','將草系進化卡拖到可進化的草系寶可夢上即可。自己首回合不能進化；可連續依正確階段進化，無須另行發動競技場。')
+                        else:self.activate_ability(source, cid)
                 return
             if source == 'hand':
                 self.commit(play_hand_to_slot(self.state, cid, destination))
@@ -437,7 +476,7 @@ class MainWindow(QMainWindow):
                     new.battlefield[source], new.battlefield[destination] = new.battlefield[destination], new.battlefield[source]
                     if new.training:
                         new.training.pop('bench_trigger', None)
-                        for field in ('entered_turn','evolved_turn','ability_source_tokens'):
+                        for field in ('entered_turn','evolved_turn','ability_source_tokens','damage_by_slot'):
                             table = new.training.setdefault(field, {})
                             a,b = table.pop(source,None),table.pop(destination,None)
                             if a is not None: table[destination] = a
@@ -470,6 +509,13 @@ class MainWindow(QMainWindow):
             self.commit(self.state.transfer(cid, 'deck' if delta > 0 else 'hand', 'hand' if delta > 0 else 'deck'))
         except ValueError as exc:
             self.show_error(exc)
+
+    def edit_effect_conditions(self):
+        from .effect_conditions_ui import EffectConditionsDialog
+        dialog=EffectConditionsDialog(self,self.state)
+        if dialog.exec()==QDialog.DialogCode.Accepted:
+            try:self.commit(dialog.value());self.status.setText('已更新本回合效果條件；請重新分析。')
+            except ValueError as exc:self.show_error(exc)
 
     def refresh(self):
         self.refreshing = True
@@ -637,12 +683,15 @@ class MainWindow(QMainWindow):
             self.show_error(exc)
 
     def open_file(self):
-        path, _ = QFileDialog.getOpenFileName(self, '匯入牌組或牌局', '', '牌組資料 (*.json *.csv *.txt);;所有檔案 (*)')
+        path, _ = QFileDialog.getOpenFileName(self, '匯入牌組、牌局或分析報告', '', '牌組／牌局／分析報告 (*.json *.csv *.txt);;所有檔案 (*)')
         if path:
             try:
                 candidate = import_text(Path(path).read_text(encoding='utf-8-sig'))
                 self.commit(candidate)
-                self.status.setText('已匯入；請設定區域、未知獎賞與分析目標。')
+                self.status.setText(f'已匯入「{Path(path).name}」；手牌 {sum(candidate.zones["hand"].values())} 張、牌庫 {candidate.deck_size()} 張。請確認牌局並設定分析目標。')
+                self.status.setToolTip(str(Path(path).resolve()))
+                if candidate.training is not None or any(any(zone.values()) for zone in candidate.zones.values()):
+                    self.tabs.setCurrentIndex(self.battle_tab)
             except Exception as exc:
                 self.show_error(exc)
 
@@ -792,7 +841,7 @@ class MainWindow(QMainWindow):
         self.mode.addItem('全部條件都要達成（完成戰術）', 'AND')
         self.mode.addItem('任一條件達成即可', 'OR')
         self.analysis_model = QComboBox()
-        self.analysis_model.addItems(['舊版：分開計算抽牌／檢索', '不使用卡牌效果，保留手牌','依種類、目標與期限分析（事件追蹤）'])
+        self.analysis_model.addItems(['相容模式：分開計算抽牌／檢索', '不使用卡牌效果，保留手牌','依種類、目標與期限分析（事件追蹤）'])
         self.analysis_model.setCurrentIndex(2)
         self.samples = QSpinBox()
         self.samples.setRange(100, 20000)
@@ -808,6 +857,12 @@ class MainWindow(QMainWindow):
         form.addRow('分析方式', model_row)
         form.addRow('各條件的關係', self.mode)
         form.addRow('單節點卡況上限',self.possible_state_limit)
+        self.search_node_limit=QSpinBox();self.search_node_limit.setRange(1,100000);self.search_node_limit.setValue(96)
+        self.search_depth=QSpinBox();self.search_depth.setRange(1,24);self.search_depth.setValue(6)
+        self.search_time_limit=QSpinBox();self.search_time_limit.setRange(1,120);self.search_time_limit.setValue(4)
+        for caption,control in [('每種限制搜尋節點預算',self.search_node_limit),('搜尋深度',self.search_depth),('每種限制秒數預算',self.search_time_limit)]:
+            form.addRow(caption,control);control.valueChanged.connect(lambda _:self.invalidate())
+        accuracy_hint=QLabel('分支抽樣最多32種，邊界策略備援抽樣最多256次；超過預算只標示目前最佳，不宣稱已證明最優。');accuracy_hint.setWordWrap(True);form.addRow(accuracy_hint)
         self.mode.currentTextChanged.connect(lambda _: self.invalidate())
         right.addLayout(form)
         self.analysis_settings_toggle=QCheckBox('展開分析設定');self.analysis_settings_toggle.setChecked(True)
@@ -844,6 +899,7 @@ class MainWindow(QMainWindow):
         self.prize_draws.setToolTip('指定本回合可取得幾張獎賞作條件試算；不預測攻擊或昏厥。')
         typed_layout.addRow('取得途徑統計',self.statistics_mode);typed_layout.addRow('對手回合情境',self.opponent_scenario)
         typed_layout.addRow('假設行動前取獎（條件式）',self.prize_draws);right.addWidget(self.typed_options)
+        self.effect_conditions_button=QPushButton('設定本回合效果條件（對手獎賞／傷害）');self.effect_conditions_button.clicked.connect(self.edit_effect_conditions);typed_layout.addRow(self.effect_conditions_button)
         for control in (self.statistics_mode,self.opponent_scenario):control.currentIndexChanged.connect(lambda _:self.invalidate())
         self.prize_draws.valueChanged.connect(lambda _:self.invalidate())
         self.context_turn.valueChanged.connect(lambda _: self.invalidate())
@@ -1048,12 +1104,12 @@ class MainWindow(QMainWindow):
             self.worker = Worker(self.state.clone(), list(self.targets), 0, 0, self.mode.currentData(),
                                  effects=self.analysis_model.currentIndex() != 1, samples=self.samples.value(), context=context,
                                  typed=self.analysis_model.currentIndex()==2,statistics_mode=self.statistics_mode.currentData(),
-                                 opponent_scenario=self.opponent_scenario.currentData(),prize_draws=self.prize_draws.value(),particle_limit=self.possible_state_limit.value())
+                                 opponent_scenario=self.opponent_scenario.currentData(),prize_draws=self.prize_draws.value(),particle_limit=self.possible_state_limit.value(),search_node_limit=self.search_node_limit.value(),search_depth=self.search_depth.value(),search_time_limit=self.search_time_limit.value())
             from .analysis_snapshot import AnalysisInputSnapshot
             self.pending_input_snapshot=AnalysisInputSnapshot.capture(self.state,self.targets,self.mode.currentData(),context,
                 samples=self.samples.value(),particle_limit=self.possible_state_limit.value(),
                 statistics_mode=self.statistics_mode.currentData(),opponent_scenario=self.opponent_scenario.currentData(),
-                prize_draws=self.prize_draws.value(),model=self.analysis_model.currentIndex())
+                prize_draws=self.prize_draws.value(),model=self.analysis_model.currentIndex(),search_node_limit=self.search_node_limit.value(),search_depth=self.search_depth.value(),search_time_limit=self.search_time_limit.value())
             self.worker.input_snapshot=self.pending_input_snapshot
             self.analysis_context_snapshot = context
             self.analysis_effective_context_snapshot = copy.deepcopy(effective_context)
@@ -1107,7 +1163,7 @@ class MainWindow(QMainWindow):
             if hasattr(self,'desktop_layout'):self.desktop_layout.path_page.bind(result)
             result=result.probability_report
         elif hasattr(self,'desktop_layout'):
-            self.analysis_result=None;self.desktop_layout.path_page.invalidate('舊版分析保留統計功能；請選擇「依種類、目標與期限分析」以同時產生互動路徑。')
+            self.analysis_result=None;self.desktop_layout.path_page.invalidate('相容模式保留統計功能；請選擇「依種類、目標與期限分析」以同時產生互動路徑。')
         self.report = {'app_version':APP_VERSION, 'rules_version':'mvp-basic-validation-1',
                        'state':self.snapshot, 'targets':self.target_snapshot, 'result':result,
                        'manual_context':getattr(self,'analysis_context_snapshot',None),
@@ -1167,7 +1223,11 @@ class MainWindow(QMainWindow):
         self.write_file('匯出分析與可重現狀態', 'JSON (*.json)', json.dumps(self.report, ensure_ascii=False, indent=2))
 
     def build_help_tab(self):
-        self.help_text='PTCG 牌組機率研究室 3.5\n\n1. 牌組管理：貼上官方代碼按 Enter，或由「檔案 → 匯入」開啟 JSON／CSV／文字牌組、牌局；此頁可搜尋、編輯數量並選取卡牌查看卡文。\n2. 牌局設定：展開手牌、回合、戰鬥場、獎賞、資源等區段。測起手先抽合法7張（含基礎寶可夢），再隨機設6張隱藏獎賞。測起手後仍須配置戰鬥場，再從「回合與抽牌」開始回合。\n3. 在牌局設定下方選擇關鍵卡、數量、目標行為、期限並加入條件。多版本／替代卡是條件內的 OR；條件間可選全部（AND）或任一（OR），目前沒有巢狀條件編輯器。\n4. 前往機率分析，按開始／重新分析或 F5。一次分析同時產生統計、互動路徑與推薦策略；切換頁面不重算。\n5. 上方「本次分析條件」永遠對應原輸入快照。完整牌局可展開；修改輸入後保留舊結果並標示過期，重新分析成功後三個結果視圖同步替換。\n6. 統計主數值為所選策略的指定條件成功率，不能將個別卡牌機率相乘或把重疊路線相加。各卡牌使用自己的期限；支援者的上手、可用與已用分開。\n7. 互動路徑按目前階段依序確認棄牌、查看範圍、選牌或抽牌結果。高級球先支付恰好2張額外手牌才查看牌庫，另一張高級球可作代價。未完成效果不得插入其他動作。\n8. 底部確認與返回固定顯示。小視窗的路徑歷史／分支摘要可展開，中央優先保留目前操作。路徑操作選單可補算、比較、存讀、設定已知牌頂／底端及重新分析。\n9. 單節點上限先對真正等價卡況合併權重，仍超出才加權抽樣；不取前N個，不把遺漏質量算成失敗。「進階運算資訊」顯示實際數量、壓縮與快取。\n10. 未被近似樣本涵蓋的合法觀察會嘗試從原始聯合分布補算；無法取得足夠相容卡況時保持未完成，並不宣稱機率為0。\n\n本回合結束後停止；「下回合開始」是重設限制後、自然抽牌前。下回合結束／累積範圍才包含下一張自然抽牌及下回合行動。未分析、不適用、未支援、0與近似分開判讀；小於顯示精度的正值顯示 <0.1%。\n\n卡牌限 H／I／J 與基本能量；辨識與支援範圍由工具選單查詢。卡文未知、招式及完整對手回合不推定成功。機率是所選公開資訊策略與規則條件的估計，並非全域最佳解或比賽勝率。滾輪捲動畫面，數值用按鈕或鍵盤調整。\n'
+        self.help_text='PTCG 牌組機率研究室 3.7\n\n1. 牌組管理：貼上官方代碼按 Enter，或由「檔案 → 匯入」開啟 JSON／CSV／文字牌組、牌局；此頁可搜尋、編輯數量並選取卡牌查看卡文。\n2. 牌局設定：展開手牌、回合、戰鬥場、獎賞、資源等區段。測起手先抽合法7張（含基礎寶可夢），再隨機設6張隱藏獎賞。測起手後仍須配置戰鬥場，再從「回合與抽牌」開始回合。\n3. 在牌局設定下方選擇關鍵卡、數量、目標行為、期限並加入條件。多版本／替代卡是條件內的 OR；條件間可選全部（AND）或任一（OR），目前沒有巢狀條件編輯器。\n4. 前往機率分析，按開始／重新分析或 F5。一次分析同時產生統計、互動路徑與推薦策略；切換頁面不重算。\n5. 上方「本次分析條件」永遠對應原輸入快照。完整牌局可展開；修改輸入後保留舊結果並標示過期，重新分析成功後三個結果視圖同步替換。\n6. 統計主數值為所選策略的指定條件成功率，不能將個別卡牌機率相乘或把重疊路線相加。各卡牌使用自己的期限；支援者的上手、可用與已用分開。\n7. 互動路徑按目前階段依序確認棄牌、查看範圍、選牌或抽牌結果。高級球先支付恰好2張額外手牌才查看牌庫，另一張高級球可作代價。未完成效果不得插入其他動作。\n8. 底部確認與返回固定顯示。小視窗的路徑歷史／分支摘要可展開，中央優先保留目前操作。路徑操作選單可補算、比較、存讀、設定已知牌頂／底端及重新分析。\n9. 單節點上限先對真正等價卡況合併權重，仍超出才加權抽樣；不取前N個，不把遺漏質量算成失敗。「進階運算資訊」顯示實際數量、壓縮與快取。\n10. 未被近似樣本涵蓋的合法觀察會嘗試從原始聯合分布補算；無法取得足夠相容卡況時保持未完成，並不宣稱機率為0。\n\n本回合結束後停止；「下回合開始」是重設限制後、自然抽牌前。下回合結束／累積範圍才包含下一張自然抽牌及下回合行動。未分析、不適用、未支援、0與近似分開判讀；小於顯示精度的正值顯示 <0.1%。\n\n卡牌限 H／I／J 與基本能量；辨識與支援範圍由工具選單查詢。卡文未知、招式及完整對手回合不推定成功。機率是所選公開資訊策略與規則條件的估計，並非全域最佳解或比賽勝率。滾輪捲動畫面，數值用按鈕或鍵盤調整。\n'
+        self.help_text+='\n3.7 本回合效果：工具→本回合效果條件可設定對手獎賞、手牌與牌庫張數，以及己方各位置已受傷害。特殊紅牌只移動對手手牌，不會抽取我方牌庫。白蕾雅先合法使用，再依指定太晶擊倒情境額外取1張獎賞並結束本回合；一般擊倒獎賞另計，未指定情境不自動取獎。繁茂持續生效，每張基本草能量提供2草但不增加實體張數；熟成充能附能後恢復最多30HP。招式與完整對手回合仍未模擬。\n'
+        self.help_text+='\n回收與活力森林補充（版本仍3.7）：將夜間擔架或水蓮的照顧拖到使用區，直接選棄牌區卡牌。夜間擔架回收1張寶可夢（可含規則寶可夢）或基本能量；水蓮最多3張且排除規則寶可夢，會消耗支援者次數。活力森林在場時將正確草系進化卡拖到草系寶可夢上即可連續進化，自己首回合除外，不能跳階。規則更新後載入舊路徑會清除舊機率並保留操作歷史，請重新分析。\n'
+
+        self.help_text='3.6 新增：只比較不限制與禁止喵喵ex兩種搜尋。優先最大化未四捨五入成功率，平手比較累積棄置／放逐卡牌期望消耗；場上投入及使用權分開顯示。限制搜尋、條件抽樣或未知卡文時，只標目前最佳，不宣稱全域最優。推薦策略卡片包含具體卡名、棄牌、檢索、壓縮、條件分支、期望消耗及期限。行動完成但後續機率補算失敗時，保留行動並標示未完成；可繼續操作。\n\n'+self.help_text
 
     def closeEvent(self, event):
         if hasattr(self,'desktop_layout') and self.desktop_layout.path_page.busy:

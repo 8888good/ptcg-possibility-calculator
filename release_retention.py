@@ -12,7 +12,7 @@ from contextlib import closing
 RULES = json.loads((Path(__file__).parent/'config/release-retention.json').read_text(encoding='utf-8'))
 VERSION = r'\d+\.\d+(?:\.\d+)?'
 RELEASE = re.compile(r'^(?:PTCG-Windows|PTCG-Source|舊版備份)-(?P<version>'+VERSION+r')(?:-\d+)?(?:（原[^）]+）)?(?:\.zip)?$')
-ASSET = re.compile(r'^PTCG-[A-Za-z0-9_-]+-(?P<version>'+VERSION+r')\.(?:json|png|jpg|pdf|txt)$')
+ASSET = re.compile(r'^PTCG-[A-Za-z0-9_.-]+-(?P<version>'+VERSION+r')\.(?:json|png|jpg|pdf|txt)$')
 SHORTCUT = re.compile(r'^開啟上一版(?P<version>'+VERSION+r')\.lnk$')
 PROTECTED_NAMES = {'PTCG-Strategy-Assistant','PTCG-Source.zip','PTCG-Windows.zip','開啟對戰桌面.lnk'}
 

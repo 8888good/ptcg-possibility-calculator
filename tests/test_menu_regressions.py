@@ -9,7 +9,7 @@ def test_every_turn_menu_action_dispatches_once():
     app=QApplication.instance() or QApplication([]);view=BattlefieldView();calls=[]
     view.opening_requested.connect(lambda:calls.append('opening'));view.training_action.connect(calls.append)
     for action in turn_actions(view):action.trigger()
-    assert calls==['opening','turn','draw','prize','reveal']
+    assert calls==['opening','turn','draw','prize','reveal','briar_bonus']
     view.close()
 
 def test_no_shortcut_toolbar_and_all_features_have_working_menus(tmp_path,monkeypatch):

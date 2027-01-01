@@ -19,6 +19,9 @@ EFFECTS = {
 
 
 def effect_key(card):
+    from .current_turn_effects import effect_key as current_key
+    known=current_key(card)
+    if known:return known
     if card.kind=='trainer' and card.name=='老大的指令' and ''.join(card.effect_text.split())=='選擇1隻對手的備戰寶可夢，與戰鬥寶可夢互換。':return 'boss'
     for key, (name, text) in EFFECTS.items():
         if card.kind == 'trainer' and card.name == name and ''.join(card.effect_text.split()) == ''.join(text.split()):
@@ -34,12 +37,13 @@ def pokemon(card):
     return card.kind in {'basic_pokemon', 'pokemon'}
 
 
-def require_training(state, allow_pending=False):
+def require_training(state, allow_pending=False, allow_ended=False):
     state.validate()
     if state.training is None:
         raise ValueError('請先按「測起手」建立隨機測試牌局。手動修改牌庫／獎賞後，也需要重新測起手。')
     if state.training.get('game_over'):
         raise ValueError('此測試牌局已因回合開始無牌可抽而結束，請重新測起手。')
+    if state.training.get('_path_ended') and not allow_ended:raise ValueError('本回合已結束，請開始下個回合。')
     if state.training.get('pending_search') and not allow_pending:
         raise ValueError('請先在紫色使用區繼續並完成待處理的檢索。')
 
@@ -114,7 +118,7 @@ def draw_one(state):
 
 
 def begin_turn(state):
-    require_training(state)
+    require_training(state,allow_ended=True)
     if not any(state.deck.cards[cid].kind in {'basic_pokemon', 'pokemon'} and q for cid, q in state.battlefield['active'].items()):
         raise ValueError('請先把起手的基礎寶可夢放入戰鬥場，再開始回合。')
     if state.training['turn'] == 0:
@@ -131,6 +135,8 @@ def begin_turn(state):
         log(new, '回合開始時牌庫無卡可抽，本次測試牌局敗北。')
         return new
     new = state.clone()
+    from .current_turn_effects import reset_turn
+    reset_turn(new)
     new.training['turn'] += 1
     new.training['supporter_used'] = False
     from .goal_progress import ensure
@@ -209,6 +215,13 @@ def apply_effect(state, cid, discard=None, target=None, defer_search=False):
         raise ValueError('此卡不在手牌。')
     if state.training['turn'] == 0:
         raise ValueError('請先配置戰鬥場並按「開始回合」，準備階段不能使用訓練家卡。')
+    from .shared_effects import program
+    if program(state.deck.cards[cid],'trainer'):
+        from .auto_support import apply_draw_template
+        return apply_draw_template(state,cid,discard)
+    if key in {'red_card','briar'}:
+        from .current_turn_effects import apply
+        return apply(state,cid)
     if key.startswith('zone_'):
         from .zone_effects import begin
         return begin(state,cid)

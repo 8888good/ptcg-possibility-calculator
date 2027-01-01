@@ -64,6 +64,9 @@ def finalize(route,state,target,t,probability,resources,final_hand_size,final_de
     allowed,reason = supporter_slot(state,t)
     keys={effect_key(state.deck.cards[cid]) for cid in target.ids}
     verified = keys<={'lillie','boss','auto_draw','auto_shuffle_draw'}
+    from .shared_effects import program
+    # This shortcut has only hand/deck sizes, not the future conditional state.
+    if any((p:=program(state.deck.cards[cid],'trainer')) and (p['draw']['mode']!='fixed' or p['hand']=='discard' or p.get('first_turn')) for cid in target.ids):verified=False
     can_play = allowed and (not(keys & {'lillie','auto_shuffle_draw'}) or final_deck_size>0 or final_hand_size>1)
     if 'auto_draw' in keys and not final_deck_size:can_play=False
     if not verified:

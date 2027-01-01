@@ -1,0 +1,58 @@
+{
+  "created_utc": "2026-12-28T06:12:32.291966+00:00",
+  "version": "3.7",
+  "rules_revision": "3.7-parameterized-effects-2",
+  "native_rules_id": "7ee3df2ce87d6efc002b0db104d22356c84258cd4301d1d738616a03085a9660",
+  "template_families": [
+    "shared-draw",
+    "shared-shuffle-draw",
+    "shared-discard-draw",
+    "shared-draw-until",
+    "select_cards",
+    "attach_energy_then_draw",
+    "attach_energy_then_heal",
+    "discard_tools_before_damage"
+  ],
+  "traditional_effect_printings": 67,
+  "validated_parameter_bindings": 110,
+  "python_tests": {
+    "passed": 240,
+    "failed": 0,
+    "elapsed_seconds": 81.87
+  },
+  "native_tests": {
+    "passed": 39,
+    "failed": 0
+  },
+  "packaged_checks": {
+    "main_window": true,
+    "native_duel_window": true,
+    "probability_cases": [
+      {
+        "case": "carmine",
+        "probability": 0.7777777777777778,
+        "exact": true
+      },
+      {
+        "case": "discard_2_draw_3",
+        "probability": 0.5333333333333333,
+        "exact": true
+      },
+      {
+        "case": "conditional_threshold_2",
+        "probability": 0.9333333333333333,
+        "exact": true
+      }
+    ],
+    "assets_match_tested_sources": true
+  },
+  "sha256": {
+    "config/effect_template_families.json": "97730e8aacb241c9207f3ddf67aa438a2238de67eda73f639e638f976603b958",
+    "config/shared_card_effects.json": "69183a6cf8ef390fc7117b8115d59fd4d8bbb415d55a938e2faf3f90ac3baa9e",
+    "config/grass_effect_templates.json": "96214aad552c6e77c2f4270bb9798a80b49b3af788f93a451eee8aa04f724610",
+    "config/native_effect_templates.json": "0217457fc34945442ef61bc54757e898e5489fb284f498239e13f2526f311222",
+    "full_engine/dist/worker.cjs": "4301cc9294d64a1ec22ecdf0c2e98f95f50589ce7fcb12f882ac30e2704336f9",
+    "full_engine/data/coverage.json": "f69e86b48c38931e71d1e5f3e97e099140042f6a6c0d05acc56bf8eaffb3afae"
+  },
+  "scope": "Parameterized existing template families; complete H/I/J effects and full-duel probability remain incomplete."
+}

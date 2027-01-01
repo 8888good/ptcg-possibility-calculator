@@ -67,7 +67,9 @@ class StatisticsView(QWidget):
         joint_rate=percent(p,precision) if p is not None else '未確認（含未支援效果）' if present.notes(result) else '尚未分析'
         self.joint.setText(('全部條件達成' if mode=='AND' else '任一條件達成')+'　'+joint_rate)
         self.chart.setValue(round(p*10000) if isinstance(p,(int,float)) else 0)
-        self.basis.setText('推薦策略的條件式模擬估計；各卡牌機率不可相加。期限依每個條件；切換路徑不改變此原始統計。')
+        comparison=result.get('strategy_comparison',{});best=comparison.get('unrestricted_best',{})
+        accuracy='已支援規則內完整搜尋' if best.get('is_exact') else '有界策略搜尋／條件式抽樣，目前最佳，尚未證明全域最優'
+        self.basis.setText(accuracy+'；各卡牌機率不可相加。期限依每個條件；切換路徑不改變原統計。')
         targets=result.get('targets',[]);self.table.setRowCount(len(targets))
         supporters=any(t.get('category')=='支援者' for t in targets);self.table.setColumnHidden(6,not supporters)
         for row,t in enumerate(targets):
@@ -106,9 +108,39 @@ class StatisticsView(QWidget):
             '各節點未保留原始質量（不可跨節點相加）：'+('、'.join(percent(d.get('discarded_mass',0)) for d in info if d.get('resampled')) or '無壓縮遺漏'),
             '原始分析耗時：'+(f'{elapsed:.2f} 秒' if elapsed is not None else '未提供')]
         self.advanced.setPlainText('\n'.join(lines))
+        accuracy=artifact.probability_report.get('analysis_accuracy',{})
+        if accuracy:self.advanced.append(f"策略搜尋只有兩種限制；每種節點預算 {accuracy.get('search_node_limit')}、深度 {accuracy.get('search_depth')}、搜尋秒數 {accuracy.get('search_time_limit')}；分支抽樣最多 {accuracy.get('chance_sample_limit')} 種，邊界備援最多 {accuracy.get('root_fallback_sample_limit')} 次。")
 
     def selected(self):
         row=self.table.currentRow()
         if self.result and 0<=row<len(self.result.get('targets',[])):
             t=self.result['targets'][row]
             self.detail.setHtml(present.summary({**self.result,'targets':[t]},horizon=t.get('horizon','current_turn'),detailed=True,show_zero=self.show_zero,precision=self.precision,show_routes=self.show_routes))
+
+class StrategyRecommendations(QWidget):
+    def __init__(self):
+        super().__init__();layout=QVBoxLayout(self);self.panels=[]
+        for _ in range(2):
+            container=QWidget();box=QVBoxLayout(container);title=QLabel();title.setWordWrap(True);title.setObjectName('sectionTitle')
+            probability=QLabel();probability.setObjectName('probability');first=QLabel();first.setWordWrap(True);first.setTextFormat(Qt.TextFormat.PlainText)
+            detail=readonly();detail.setMinimumHeight(280)
+            for widget in (title,probability,first):box.addWidget(widget)
+            box.addWidget(Fold('具體步驟、條件式操作與資源消耗',detail,True));layout.addWidget(container)
+            self.panels.append((container,title,probability,first,detail))
+        self.comparison=QLabel();self.comparison.setWordWrap(True);layout.addWidget(self.comparison)
+        self.rules=readonly(190);layout.addWidget(Fold('分析說明與限制',self.rules))
+        self.legacy=readonly();self.legacy.setMinimumHeight(330);self.legacy.hide();layout.addWidget(self.legacy);layout.addStretch()
+    def bind(self,result,names):
+        from .strategy_presentation import text
+        comparison=result.get('strategy_comparison')
+        if not comparison:
+            for panel,*_ in self.panels:panel.hide()
+            self.legacy.show();self.comparison.clear();self.rules.clear();return
+        self.legacy.hide()
+        for row,key in zip(self.panels,('unrestricted_best','meowth_forbidden_best')):
+            container,title,probability,first,detail=row;strategy=comparison[key];container.show()
+            title.setText(strategy['title']);probability.setText('目標成功率：'+percent(strategy.get('goal_probability')))
+            first.setText('優先行動：'+strategy.get('first_action','尚未確認')+'\n期限：'+HORIZONS.get(strategy.get('analysis_horizon'),'指定期限')+'；'+('精確、已證明最優' if strategy.get('is_exact') else '近似、目前搜尋到的最佳；未證明全域最優'))
+            detail.setPlainText(text(strategy,names))
+        self.comparison.setText(f"成功率差異：{comparison['probability_difference']*100:+.3f} 個百分點\n預期卡牌消耗差異：{comparison['resource_difference']:+.3f} 張（不限制 − 禁止喵喵ex）"+'\n'+comparison.get('uncertainty_note',''))
+        self.rules.setPlainText('\n'.join(result.get('assumptions',[]))+ '\n近似值接近不代表真實機率相同；未因信賴區間重疊宣稱並列。搜尋截斷及抽樣的保守範圍為0–100%，不提供虛假的精確信賴區間。')

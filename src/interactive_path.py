@@ -137,7 +137,7 @@ def _initial_belief(state,targets,context,rng,cap,cancel=None):
 def _observe_selection(trial,before,after):
     source=before.training.get('_path_search_source','');token=before.training.get('_path_search_token','')
     pending=before.training.get('pending_search');key=pending.get('key','ultra_ball') if isinstance(pending,dict) else 'ultra_ball'
-    method='discard_recovery' if key in {'zone_energy','zone_lana'} else 'deck_search'
+    method='discard_recovery' if isinstance(pending,dict) and pending.get('zone')=='discard' else 'deck_search'
     start=len(trial.tracker.events)
     trial.observe(before,after,dict(kind='deck_search',source=source,acquisition_method=method))
     events=trial.tracker.events[start:];success=any(e.kind=='CardAcquired' or (e.kind=='CardMoved' and e.destination_zone=='board') for e in events)
@@ -164,6 +164,10 @@ def _operate(particle,action,opponent):
     elif kind=='prize':
         new=take_prize(world);trial.observe(world,new,action)
         new.training['_path_prizes_taken']=world.training.get('_path_prizes_taken',0)+1
+    elif kind=='briar_bonus':
+        from .current_turn_effects import claim_bonus
+        new=claim_bonus(world,action[2].get('known_prize'));trial.observe(world,new,action);trial.tracker.turn_ended(new)
+        trial.snapshot(new,'current_turn' if new.training['turn']==trial.initial_turn else 'next_turn_end')
     elif kind=='known_prize':
         from .goal_progress import move
         new=world.clone();cid=action[1];move(new,cid,'prize','hand');new.zones['prize'][cid]-=1;new.zones['hand'][cid]=new.zones['hand'].get(cid,0)+1
@@ -226,7 +230,7 @@ class PathSession:
 
     def _shared(self,parent,node,kind,value,observation=False):
         graph=getattr(self,'shared_graph',None)
-        if not graph or not parent.graph_cursor:return node
+        if not graph or not parent.graph_cursor:return self._reuse_optimized(node)
         node.graph_cursor=graph.advance(parent.graph_cursor,kind,value,observation)
         if node.graph_cursor:
             if observation:
@@ -234,6 +238,12 @@ class PathSession:
                 node.cumulative_probability=parent.cumulative_probability*node.branch_probability
             node.analysis=graph.rates(node.graph_cursor,self.shared_policy)
             node.analysis.update(analysis_horizon=self.horizon.value,analyzed_deadlines=list(self.horizon.deadlines))
+        return node
+
+    def _reuse_optimized(self,node):
+        from .resource_ledger import CONSUMPTION_VERSION
+        key=('optimized_path',self.fingerprint(node),False,CONSUMPTION_VERSION)
+        if key in self.cache:node.analysis=deepcopy(self.cache[key])
         return node
 
     def __init__(self,state,targets,mode='AND',context=None,seed=20261203,particle_limit=256,opponent='none',known_top=(),known_bottom=(),prize_allowance=0,cancel=None):
@@ -310,7 +320,7 @@ class PathSession:
                 elif step.operation:p=_operate(p,step.operation,self.opponent)
                 if 'observed' in step.outcome:
                     pending=p.state.training.get('pending_search');key=pending.get('key','ultra_ball') if isinstance(pending,dict) else 'ultra_ball'
-                    if key not in {'zone_bug','zone_energy','zone_lana'}:
+                    if not isinstance(pending,dict) or pending.get('zone','deck')=='deck':
                         from .deck_knowledge import observe_deck
                         p.state=p.state.clone();observe_deck(p.state)
             if deferred and node.pending_input_id:
@@ -349,6 +359,9 @@ class PathSession:
             supporter_available=all(RuleEngine.supporter_status(p.state)[0] is True for p in particles),
             turn=node.particles[0].state.training['turn'],exact=node.exact,
             prizes={cid:float(sum((p.weight*p.state.training['prizes'].count(cid) for p in particles),Fraction())) for cid in node.particles[0].state.deck.cards})
+        from .current_turn_effects import energy_provision,context
+        result['provided_energy']={slot:energy_provision(particles[0].state,slot) for slot in field_slots(particles[0].state)}
+        result['damage_by_slot']=context(particles[0].state).get('damage_by_slot',{})
         self.cache[cache_key]=result;return result
 
     def legal_actions(self):
@@ -368,6 +381,8 @@ class PathSession:
             seen.add(visible)
             if state.training.get('game_over'):sets.append(set());continue
             if not state.training.get('_path_ended'):
+                from .current_turn_effects import bonus_actions
+                for action in bonus_actions(state):found[signature(action)]=action
                 for cid in sorted(state.deck.cards):
                     for goal in ('successfully_played','activate_ability','resolve_effect'):
                         for action in RuleEngine.legal_actions(state,cid,goal):found[signature(action)]=action
@@ -390,17 +405,27 @@ class PathSession:
         if kind=='end_turn':return '結束本回合'+('（本次分析結束）' if self.horizon is AnalysisHorizon.CURRENT_TURN_END else '（暫不進入下回合）')
         if kind=='prize':return '假設已可取獎：取得1張未知獎賞（不預測攻擊或昏厥）'
         if kind=='known_prize':return '假設已可取獎：選擇已公開獎賞「'+cards[cid].name+'」'
+        if kind=='briar_bonus':return '依指定太晶擊倒情境，取得白蕾雅額外1張'+('已公開獎賞「'+cards[arg['known_prize']].name+'」' if arg.get('known_prize') else '未知獎賞')+'並結束本回合'
         names={'use_card':'使用','use_ability':'發動特性','play_card':'放置／附加','attach_tool':'附加道具','nest_ball':'使用並直接進場','rare_candy':'使用並進化','use_stadium':'使用競技場效果'}
         label=names.get(kind,'選擇')+'「'+cards[cid].name+'」'
+        if kind=='use_ability':
+            from .rule_engine import ABILITY_NAMES
+            from .shared_effects import binding
+            key=ability_key(cards[cid]);name=binding(cards[cid])['ability_name'] if key=='shared_draw' else ABILITY_NAMES.get(key,'指定特性')
+            label+='的「'+name+'」'+('（使用喵喵 ex）' if key=='meow_catch' else '')
         from .models import BOARD_SLOTS
         slot=arg if isinstance(arg,str) else arg.get('slot','')
         if slot:label+=' → '+BOARD_SLOTS.get(slot,slot)
         if isinstance(arg,dict):
             cost=arg.get('discard',{})
             if cost:label+='；棄 '+ '、'.join(cards[k].name+f' ×{q}' for k,q in cost.items())
+            attached=arg.get('attachment_cost',{})
+            if attached:label+='；附加 '+ '、'.join(cards[k].name+f' ×{q}' for k,q in attached.items())
             for key in ('energy','evolution','target'):
                 selected=arg.get(key)
-                if selected in cards:label+='；'+cards[selected].name
+                if selected in cards:
+                    from .training import effect_key
+                    label+='；'+('從棄牌區回收 ' if kind=='use_card' and effect_key(cards[cid])=='stretcher' and key=='target' else '')+cards[selected].name
         return label
 
     def act(self,action):
@@ -474,8 +499,8 @@ class PathSession:
             node.pending_input_id=parent.node_id
             return self._shared(parent,node,'action',action)
         is_search=any(p.state.training.get('pending_search') for p in results)
-        terminal=action[0]=='next_turn_start' or (action[0]=='end_turn' and (self.horizon is AnalysisHorizon.CURRENT_TURN_END or results[0].state.training['turn']>results[0].trial.initial_turn))
-        node=self._add(parent,PathNodeType.CHANCE if is_search else (PathNodeType.TERMINAL if terminal else PathNodeType.TURN if action[0]=='end_turn' else PathNodeType.DECISION),
+        terminal=action[0]=='next_turn_start' or (action[0] in {'end_turn','briar_bonus'} and (self.horizon is AnalysisHorizon.CURRENT_TURN_END or results[0].state.training['turn']>results[0].trial.initial_turn))
+        node=self._add(parent,PathNodeType.CHANCE if is_search else (PathNodeType.TERMINAL if terminal else PathNodeType.TURN if action[0] in {'end_turn','briar_bonus'} else PathNodeType.DECISION),
             self.action_text(action),results,operation=action,random_kind='inspection' if is_search else '')
         return self._shared(parent,node,'action',action)
 
@@ -512,6 +537,16 @@ class PathSession:
             cursor=graph.advance(node.graph_cursor,'random',[node.random_kind,specified],True)
             return Fraction(graph.count(cursor),graph.count(node.graph_cursor)) if cursor else Fraction()
         return self._conditional_probability(specified)
+
+    def draw_card_probability(self,cid):
+        """Chance of at least one copy, conditional only on the current node."""
+        if self.current.random_kind not in {'draw','peek','prize'}:
+            raise ValueError('目前沒有待確認的抽牌或查看結果。')
+        cards=self.original['deck']['cards']
+        known=cid in cards if isinstance(cards,dict) else any(card['card_id']==cid for card in cards)
+        if not known:
+            raise ValueError('請選擇牌組中的卡牌。')
+        return Fraction(1)-self.outcome_probability({cid:0})
 
     def _conditional_probability(self,specified):
         node=self.current;total=Fraction()
@@ -643,10 +678,12 @@ class PathSession:
         label+='、'.join(names[k].name+f' ×{q}' for k,q in specified.items() if q) or '未指定重要卡牌'
         unknown=node.draw_count-sum(specified.values())
         if unknown:label+=f'；其餘 {unknown} 張保持未知'
-        child=self._add(node,PathNodeType.CHANCE if search else PathNodeType.DECISION,label,results,probability,
+        ended=all(p.state.training.get('_path_ended') for p in results)
+        terminal=ended and (self.horizon is AnalysisHorizon.CURRENT_TURN_END or results[0].state.training['turn']>results[0].trial.initial_turn)
+        child=self._add(node,PathNodeType.CHANCE if search else PathNodeType.TERMINAL if terminal else PathNodeType.TURN if ended else PathNodeType.DECISION,label,results,probability,
             random_kind='inspection' if search else '',outcome=DrawOutcome({k:q for k,q in specified.items() if q},unknown,node.draw_count,float(probability),specified).__dict__,exact=exact)
         if recovery:child.distribution_info['posterior_recovery']={k:float(v) if isinstance(v,Fraction) else v for k,v in recovery.items()}
-        return child
+        return self._reuse_optimized(child)
 
     def observations(self):
         node=self.current
@@ -656,7 +693,7 @@ class PathSession:
         groups={}
         for p in self._node_particles(node):
             pending=p.state.training['pending_search'];key=pending.get('key','ultra_ball') if isinstance(pending,dict) else 'ultra_ball'
-            counts=(pending['visible_top'] if key=='zone_bug' else (p.state.zones['discard'] if key in {'zone_energy','zone_lana'} else Counter(p.state.training['deck_order'])))
+            counts=(pending['visible_top'] if isinstance(pending,dict) and pending.get('zone')=='deck_top' else (p.state.zones['discard'] if isinstance(pending,dict) and pending.get('zone')=='discard' else Counter(p.state.training['deck_order'])))
             key=signature({k:q for k,q in counts.items() if q});groups.setdefault(key,[]).append(p)
         result=sorted([dict(key=key,counts=json.loads(key),probability=sum((p.weight for p in rows),Fraction())) for key,rows in groups.items()],key=lambda r:r['probability'],reverse=True)
         self.cache[cache_key]=result;return result
@@ -667,10 +704,10 @@ class PathSession:
         rows=[]
         for p in self._node_particles(parent):
             pending=p.state.training['pending_search'];kind=pending.get('key','ultra_ball') if isinstance(pending,dict) else 'ultra_ball'
-            counts=pending['visible_top'] if kind=='zone_bug' else (p.state.zones['discard'] if kind in {'zone_energy','zone_lana'} else Counter(p.state.training['deck_order']))
+            counts=pending['visible_top'] if isinstance(pending,dict) and pending.get('zone')=='deck_top' else (p.state.zones['discard'] if isinstance(pending,dict) and pending.get('zone')=='discard' else Counter(p.state.training['deck_order']))
             if {k:q for k,q in counts.items() if q}==entry['counts']:
                 copy=deepcopy(p)
-                if kind not in {'zone_bug','zone_energy','zone_lana'}:
+                if not isinstance(pending,dict) or pending.get('zone','deck')=='deck':
                     from .deck_knowledge import observe_deck
                     observe_deck(copy.state)
                 rows.append(copy)
@@ -718,58 +755,26 @@ class PathSession:
 
     @calculation
     def evaluate(self,samples=100,cancel=None,node_id=None,time_limit=60):
-        started=monotonic()
-        def stopped():
-            if cancel and cancel():return True
-            if time_limit is not None and monotonic()-started>time_limit:raise TimeoutError('分支分析已達時間上限，未發布未完成結果；請降低試驗次數或縮小可能牌況。')
-            return False
+        if time_limit is not None and time_limit<=0:raise TimeoutError('分支分析時間預算已用盡；未發布未完成機率。')
+        from .strategy_search import Search,path_rates
         node=self.nodes[node_id or self.current_id]
         if node.effect_stage:
-            node.analysis={**{h:None for h in (*DEADLINES,'selected')},'analyzed_deadlines':list(self.horizon.deadlines),'note':'請先完成公開的代價／效果目標選擇；尚未支付代價或查看牌庫。'}
+            node.analysis={**{h:None for h in (*DEADLINES,'selected')},'analyzed_deadlines':list(self.horizon.deadlines),'note':'請先完成公開的代價／效果目標選擇。'}
             return node.analysis
-        if node.analysis and node.analysis.get('source')=='shared_trials':return node.analysis
-        key=(self.fingerprint(node),samples)
+        if node.analysis and node.analysis.get('source') in {'shared_trials','strategy_search'}:return node.analysis
+        from .resource_ledger import CONSUMPTION_VERSION
+        optimized=('optimized_path',self.fingerprint(node),False,CONSUMPTION_VERSION)
+        if optimized in self.cache:node.analysis=deepcopy(self.cache[optimized]);return node.analysis
+        settings=getattr(self,'search_settings',{})
+        key=('strategy-search-1',self.fingerprint(node),samples,tuple(sorted(settings.items())))
         if key in self.cache:node.analysis=deepcopy(self.cache[key]);return node.analysis
-        if not 1<=samples<=20000:raise ValueError('模擬次數須為1至20000。')
-        rng=random.Random(self.seed);configs=[(False,'ability_first','draw_first'),(False,'supporter_first','draw_first'),(True,'ability_first','meow_first'),(True,'supporter_first','meow_first'),(True,'ability_first','draw_first'),(True,'supporter_first','draw_first')]
-        stats=[{h:[] for h in (*DEADLINES,'selected')} for _ in configs];resources=[Counter() for _ in configs];limitations=set();work_done=0
-        states=list(self._operation_particles(node)) if node.pending_input_id else list(node.particles);weights=[float(p.weight) for p in states]
-        for i in range(samples):
-            if stopped():raise InterruptedError('分支分析已取消。')
-            particle=rng.choices(states,weights,k=1)[0]
-            base=particle.state.clone();base.training['seed']=rng.getrandbits(64);base.training['rng_step']=0
-            gp=ensure(base);order=base.training.get('_path_order')
-            prizes=list(zip(base.training['prizes'],gp['prizes']));rng.shuffle(prizes);base.training['prizes']=[k for k,_ in prizes];gp['prizes']=[t for _,t in prizes]
-            if order:
-                # Preserve known positions; only randomise the hidden middle.
-                pairs=list(zip(base.training['deck_order'],gp['deck']));a=len(order['top']);b=len(pairs)-len(order['bottom']);middle=pairs[a:b];rng.shuffle(middle);pairs=pairs[:a]+middle+pairs[b:]
-                base.training['deck_order']=[k for k,_ in pairs];gp['deck']=[t for _,t in pairs]
-            else:shuffle(base,rng)
-            for index,(allow,order_name,entry) in enumerate(configs):
-                state=base.clone();trial=deepcopy(particle.trial);policy=GoalPolicy(state,self.targets,self.mode,trial,allow,order_name,entry)
-                if node.node_type==PathNodeType.CHANCE and node.random_kind in {'draw','peek','prize'}:
-                    operated=_operate(Particle(state,trial),node.operation,self.opponent);state=operated.state;trial=operated.trial
-                    policy=GoalPolicy(state,self.targets,self.mode,trial,allow,order_name,entry)
-                if state.training.get('pending_search'):
-                    before=state;source=state.training.get('_path_search_source','')
-                    state=RuleEngine.resolve_pending(state,lambda paid,ids:policy.best(paid,ids));_observe_selection(trial,before,state)
-                from .typed_probability import finish_horizon
-                state,capped=finish_horizon(state,policy,self.horizon,self.opponent,stopped)
-                for horizon in DEADLINES:stats[index][horizon].append(tri([r['goal_success'] for r in trial.snapshots[horizon]],self.mode) if horizon in trial.snapshots else None)
-                stats[index]['selected'].append(tri([trial.snapshots[t.horizon.value][i]['goal_success'] for i,t in enumerate(self.targets)],self.mode))
-                resources[index].update(trial.resources);limitations.update(trial.limitations)
-                work_done+=1;work('互動路徑：後續策略模擬',work_done,samples*len(configs),len(trial.tracker.events))
-        reports=[]
-        for index,counts in enumerate(stats):
-            rates={h:(None if None in values else sum(values)/samples) for h,values in counts.items()}
-            lower=sum(v is True for v in counts['current_turn'])
-            reports.append(dict(policy=index,**rates,confidence=wilson(lower,samples) if rates['current_turn'] is not None else None,
-                resources={k:v/samples for k,v in resources[index].items()}))
-        # One declared policy wins by the specified horizons, never per trial/per metric.
-        best=max(reports,key=lambda r:r['selected'] if r['selected'] is not None else -1)
-        result=dict(best,policies=reports,samples=samples,belief_exact=node.exact,limitations=sorted(limitations),
-            analysis_horizon=self.horizon.value,analyzed_deadlines=list(self.horizon.deadlines),
-            note='受支援公開資訊策略的條件蒙地卡羅估計；各期限取自同一套策略，依各條件指定期限的聯合結果排序，不是全域最佳值。')
+        work('補算目前條件節點，不重跑初始分析')
+        session=self.fork();session.go(node.node_id)
+        engine=Search(False,max_nodes=settings.get('search_node_limit',96),max_depth=settings.get('search_depth',6),
+            chance_limit=min(self.cap,samples,32),time_limit=min(time_limit or 4,settings.get('search_time_limit',4)),cancel=cancel)
+        value=engine.walk(session);result=path_rates(value,session)
+        result.update(samples=samples,resources={'cards_consumed':float(value.cost)},limitations=sorted(engine.reasons))
+        if cancel and cancel():raise InterruptedError('分支分析已取消。')
         self.cache[key]=deepcopy(result);node.analysis=result;return result
 
     def branch_catalog(self,limit=20,full=False,cancel=None):
@@ -812,6 +817,8 @@ class PathSession:
         order=deepcopy(state.training.get('_path_order',{}))
         progress=deepcopy(ensure(state));progress.pop('deck',None);progress.pop('prizes',None)
         state.training=None;state.rule_context.update({k:v for k,v in context.items() if k in {'turn','first_player','supporter_usage_count','supporter_usage_limit','supporter_used','abilities_used','energy_attached','stadium_played','supporter_locked','own_knocked_out_last_turn'}})
+        from .current_turn_effects import PUBLIC_KEYS
+        state.rule_context.update({k:deepcopy(context[k]) for k in PUBLIC_KEYS if k in context})
         for key in ('entered_turn','evolved_turn','ability_source_tokens','bench_trigger'):
             if key in context:state.rule_context[key]=deepcopy(context[key])
         state.rule_context['public_goal_progress']=progress
@@ -825,7 +832,8 @@ class PathSession:
             ended=sorted(trial.tracker._ended_turns),completed=sorted(trial.tracker._completed),usable={str(k):{str(i):sorted(tokens) for i,tokens in table.items()} for k,table in trial.usable.items()},
             snapshots=trial.snapshots,carry=trial.carry,resources=dict(trial.resources),limitations=sorted(trial.limitations))
         graph=getattr(self,'shared_graph',None)
-        return dict(format='ptcg-path-1',version=APP_VERSION,input_snapshot=self.input_snapshot.to_dict() if getattr(self,'input_snapshot',None) else None,original=self.original,targets=[t.to_dict() for t in self.targets],mode=self.mode,
+        from .version import RULES_REVISION
+        return dict(format='ptcg-path-1',version=APP_VERSION,rules_revision=RULES_REVISION,strategy_comparison=getattr(self,'strategy_comparison',None),search_settings=getattr(self,'search_settings',{}),input_snapshot=self.input_snapshot.to_dict() if getattr(self,'input_snapshot',None) else None,original=self.original,targets=[t.to_dict() for t in self.targets],mode=self.mode,
             analysis_horizon=self.horizon.value,processed_states=self.processed_states,max_node_states=self.max_node_states,
             sample_worlds=[s.to_dict() for s in getattr(self,'sample_worlds',[])],
             analysis_id=getattr(self,'analysis_id',None),shared_policy=getattr(self,'shared_policy',None),
@@ -841,9 +849,10 @@ class PathSession:
         compatible={APP_VERSION}
         # 3.2 changes menu wiring only; its path/rule model is identical to 3.1.
         # Future releases must explicitly review compatibility again.
-        if APP_VERSION in {'3.2','3.3','3.4','3.5'}:compatible.update({'3.1','3.2','3.3','3.4'})
+        if APP_VERSION in {'3.2','3.3','3.4','3.5','3.6','3.7'}:compatible.update({'3.1','3.2','3.3','3.4','3.5','3.6'})
         if data.get('format')!='ptcg-path-1' or data.get('version') not in compatible:raise ValueError('路徑檔格式或規則版本不符；請以相同或明確相容版本開啟。')
         session=object.__new__(cls);session.original=deepcopy(data['original']);session.targets=[Target.from_dict(t) for t in data['targets']]
+        session.strategy_comparison=deepcopy(data.get('strategy_comparison'));session.search_settings=deepcopy(data.get('search_settings',{}))
         from .analysis_snapshot import AnalysisInputSnapshot
         session.input_snapshot=AnalysisInputSnapshot(json.dumps(data['input_snapshot'],ensure_ascii=False)) if data.get('input_snapshot') else AnalysisInputSnapshot.capture(GameState.from_dict(session.original),session.targets,data['mode'],data.get('context'),samples='未提供',particle_limit=data['cap'],seed=data.get('seed','未提供'),opponent_scenario=data.get('opponent','none'),prize_draws=data.get('prize_allowance',0))
         for key in ('mode','context','seed','cap','opponent','current_id','sequence'):setattr(session,key,deepcopy(data[key]))
@@ -895,4 +904,9 @@ class PathSession:
             if session.current_id not in kept:session.current_id='1'
             session.max_node_states=max(len(n.particles) for n in kept.values())
             session.processed_states=sum(n.distribution_info['input_count'] for n in kept.values())
+        from .version import RULES_REVISION
+        if data.get('rules_revision')!=RULES_REVISION:
+            session.strategy_comparison=None;session.shared_graph=None;session.shared_policy=None;session.sample_worlds=[]
+            session.rule_update_note='卡牌規則已更新，舊機率已清除；操作歷史保留，請重新分析。'
+            for node in session.nodes.values():node.analysis=None;node.graph_cursor=None
         return session

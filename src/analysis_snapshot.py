@@ -1,7 +1,7 @@
 """Immutable, reproducible analysis inputs; public presentation never exposes RNG worlds."""
 from dataclasses import dataclass
 import json
-from .version import APP_VERSION
+from .version import APP_VERSION,RULES_REVISION
 
 @dataclass(frozen=True)
 class AnalysisInputSnapshot:
@@ -14,8 +14,8 @@ class AnalysisInputSnapshot:
         effective=RuleEngine.context(state)
         effective.update(context or {})
         if state.training:effective.update({k:v for k,v in state.training.items() if k not in {'deck_order','prizes','goal_progress','log'}})
-        parameters={'seed':20261127,'samples':1000,'particle_limit':256,'statistics_mode':'first','opponent_scenario':'none','prize_draws':0,**parameters}
-        payload=dict(version=APP_VERSION,state=state.to_dict(),targets=[t.to_dict() for t in targets],
+        parameters={'seed':20261127,'samples':1000,'particle_limit':256,'statistics_mode':'first','opponent_scenario':'none','prize_draws':0,'search_node_limit':96,'search_depth':6,'search_time_limit':4,**parameters}
+        payload=dict(version=APP_VERSION,rules_revision=RULES_REVISION,state=state.to_dict(),targets=[t.to_dict() for t in targets],
                      mode=mode,context=context,effective_context=effective,parameters=parameters)
         return cls(json.dumps(payload,ensure_ascii=False,sort_keys=True))
 
@@ -66,6 +66,10 @@ class AnalysisInputSnapshot:
         lines.append('一般附能：'+('已使用' if c.get('energy_attached') else '尚未使用'))
         lines.append('支援者次數：已用 '+str(c.get('supporter_usage_count',int(bool(c.get('supporter_used')))))+'／上限 '+str(c.get('supporter_usage_limit',1)))
         lines.append('上個對手回合己方昏厥：'+('是' if c.get('own_knocked_out_last_turn') else '否'))
+        for key,label in [('opponent_prizes_remaining','對手剩餘獎賞'),('opponent_hand_count','對手手牌'),('opponent_deck_count','對手牌庫')]:
+            lines.append(label+'：'+(str(c[key])+' 張' if c.get(key) is not None else '未指定（使用條件依設定假設成立）'))
+        lines.append('白蕾雅太晶擊倒情境：'+('已指定，額外取獎後結束本回合' if c.get('tera_knockout_assumed') else '未指定，不自動取得額外獎賞'))
+        if c.get('damage_by_slot'):lines.append('場上已受傷害：'+'、'.join(slot+' '+str(q) for slot,q in c['damage_by_slot'].items()))
         labels={'supporter_locked':'禁止支援者','item_locked':'禁止物品','search_locked':'禁止檢索','ability_locked':'禁止特性','bench_locked':'禁止備戰','evolution_locked':'禁止進化','stadium_locked':'禁止放置競技場','tool_locked':'禁止附加道具','pokemon_entry_locked':'禁止寶可夢進場','energy_attachment_locked':'禁止一般附能','allow_first_turn_supporter':'允許先攻首回合支援者'}
         limits=[title for key,title in labels.items() if c.get(key)]
         if limits:lines.append('規則限制：'+'、'.join(limits))
@@ -73,4 +77,5 @@ class AnalysisInputSnapshot:
         lines.append('對手情境：'+('下回合禁止支援者' if p.get('opponent_scenario')=='supporter_locked_next' else '不加入對手干擾'))
         lines.append('假設行動前取獎：'+str(p.get('prize_draws',0))+' 張')
         lines.append('試算 '+str(p.get('samples'))+' 次；單節點上限 '+str(p.get('particle_limit'))+'；固定亂數種子 '+str(p.get('seed')))
+        lines.append(f"每種限制搜尋節點預算 {p.get('search_node_limit')}；深度 {p.get('search_depth')}；搜尋秒數預算 {p.get('search_time_limit')}。隨機分支最多32種，邊界策略備援抽樣最多256次；實際精確度依結果標記。")
         return '\n'.join(lines)

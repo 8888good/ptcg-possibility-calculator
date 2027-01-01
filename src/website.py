@@ -163,6 +163,25 @@ def parse_pokemon_profile(root,card,stage):
     lists=root.nodes('ul','evolutionStep')
     level='first' if stage=='1階進化' else 'second' if stage=='2階進化' else None
     candidates=set()
+    # A branching evolution family can have several species at the previous
+    # stage. Follow the active species' actual nested branch, not every name
+    # in the preceding level (Dipplin is the Hydrapple branch, not Flapple).
+    branch_parents=set()
+    def walk_group(group,parent=''):
+        last=parent
+        for child in group.children:
+            if not isinstance(child,Node):continue
+            if child.tag=='li' and 'step' in child.attrs.get('class','').split():
+                links=[node for node in child.children if isinstance(node,Node) and node.tag=='a']
+                if not links:continue
+                current=clean(links[0].text())
+                if current==card.name and parent:branch_parents.add(parent)
+                last=current
+            else:
+                for nested in child.children:
+                    if isinstance(nested,Node) and nested.tag=='ul' and 'evolutionStep' in nested.attrs.get('class','').split():walk_group(nested,last)
+    for group in lists:
+        if 'first' in group.attrs.get('class','').split():walk_group(group)
     if level:
         for group in lists:
             if level not in group.attrs.get('class','').split():continue
@@ -170,7 +189,8 @@ def parse_pokemon_profile(root,card,stage):
                 if isinstance(child,Node) and child.tag=='li' and 'step' in child.attrs.get('class','').split():
                     links=child.nodes('a')
                     if links:candidates.add(clean(links[0].text()))
-        if len(candidates)==1:previous=next(iter(candidates))
+        if len(branch_parents)==1:previous=next(iter(branch_parents))
+        elif len(candidates)==1:previous=next(iter(candidates))
     return json.dumps(dict(name=card.name,source=card.source,type=types[0],stage=stage,evolves_from=previous,
         has_rule_box=None,effect_hash=hashlib.sha256(''.join(card.effect_text.split()).encode()).hexdigest()),ensure_ascii=False)
 

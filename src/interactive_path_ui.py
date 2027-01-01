@@ -2,7 +2,7 @@
 from copy import deepcopy
 import json,threading,uuid
 from pathlib import Path
-from PySide6.QtCore import Qt,QObject,QThread,Signal,QEvent,Slot
+from PySide6.QtCore import Qt,QObject,QThread,Signal,QEvent,Slot,QSignalBlocker
 from PySide6.QtWidgets import (QWidget,QVBoxLayout,QHBoxLayout,QSplitter,QTreeWidget,QTreeWidgetItem,
     QListWidget,QListWidgetItem,QLabel,QPushButton,QToolButton,QMenu,QSpinBox,QCheckBox,QTableWidget,
     QTableWidgetItem,QHeaderView,QTextEdit,QFileDialog,QMessageBox,QDialog,QDialogButtonBox,QAbstractItemView,QScrollArea,QComboBox,QSizePolicy)
@@ -17,6 +17,7 @@ class PathWorker(QObject):
     progress=Signal(object)
     def __init__(self,job_id,task):
         super().__init__();self.job_id=job_id;self.task=task;self.cancel=threading.Event()
+    @Slot()
     def run(self):
         try:
             with reporting(ProgressReporter(self.job_id,self.progress.emit)):
@@ -58,8 +59,14 @@ class InteractivePathPage(QWidget):
         self.actions=QListWidget();self.actions.setWordWrap(True);layout.addWidget(self.actions,1)
         self.full=QCheckBox('完整指定本次抽牌身分');self.full.toggled.connect(self.refresh_choices);layout.addWidget(self.full)
         self.counts=QTableWidget(0,2);self.counts.setHorizontalHeaderLabels(['卡牌','張數']);self.counts.verticalHeader().hide()
+        self.counts.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.counts.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.counts.currentCellChanged.connect(self.update_draw_probability)
         self.counts.horizontalHeader().setSectionResizeMode(0,QHeaderView.ResizeMode.Stretch);self.counts.setColumnWidth(1,145);layout.addWidget(self.counts,1)
         self.total=QLabel();self.total.setWordWrap(True);layout.addWidget(self.total)
+        self.draw_probability=QLabel();self.draw_probability.setWordWrap(True);self.draw_probability.setTextFormat(Qt.TextFormat.PlainText)
+        self.draw_probability.setToolTip('點選卡名查看：依目前節點計算，本次至少抽到1張此卡的機率，其他卡牌不限制。確認抽牌結果仍依張數欄記錄。')
+        layout.addWidget(self.draw_probability);self.draw_probability.hide()
         self.main_scroll=QScrollArea();self.main_scroll.setWidgetResizable(True);self.main_scroll.setWidget(self.main);self.split.addWidget(self.main_scroll)
         from .analysis_widgets import Fold
         self.side=QWidget();side=QVBoxLayout(self.side);side.setContentsMargins(6,6,6,6)
@@ -85,6 +92,7 @@ class InteractivePathPage(QWidget):
         row.removeWidget(self.shared_label);side.insertWidget(0,self.shared_label);self.shared_label.setWordWrap(True);box.removeItem(row);row.deleteLater()
         self.choose=QPushButton('確認選擇');self.choose.setObjectName('primary');self.choose.clicked.connect(self.confirm);footer.addWidget(self.choose);box.addWidget(self.footer)
         layout.removeWidget(self.total);box.insertWidget(box.indexOf(self.footer),self.total)
+        layout.removeWidget(self.draw_probability);box.insertWidget(box.indexOf(self.footer),self.draw_probability)
         self.forward=menu.addAction('前往下一節點',self.next)
         self.recalculate=menu.addAction('補算目前節點',self.evaluate)
         self.evaluate_action=menu.addAction('預覽所選行動的後續',self.preview)
@@ -117,6 +125,7 @@ class InteractivePathPage(QWidget):
         self.busy=True;self.controls.setEnabled(False);self.cancel.setEnabled(True)
         self.job_id=uuid.uuid4().hex;job=self.job_id;self.progress.begin(job)
         self._origin_analysis_id=getattr(getattr(self.w,'analysis_result',None),'analysis_id',None)
+        self._origin_node_id=self.session.current_id if self.session else None
         self._completion=callback
         self.worker=PathWorker(job,task);self.thread=QThread(self);self.worker.moveToThread(self.thread)
         self.thread.started.connect(self.worker.run);self.worker.progress.connect(self.progress.update_work)
@@ -128,6 +137,8 @@ class InteractivePathPage(QWidget):
     def accept(self,job,value):
         if job!=self.job_id:return
         if self._origin_analysis_id!=getattr(getattr(self.w,'analysis_result',None),'analysis_id',None):return
+        if self.session and self.session.current_id!=getattr(self,'_origin_node_id',self.session.current_id):
+            self.failed(job,'目前節點已變更，已忽略先前操作的結果。');return
         if self.worker.cancel.is_set():self.failed(job,'分支分析已取消。');return
         self.session=value
         self.stale=False
@@ -136,7 +147,10 @@ class InteractivePathPage(QWidget):
             artifact.path_session=value;artifact.state_cache=value.cache
         else:
             self.shared_label.setText('已載入外部假設路徑；其分析來源與目前統計分開標示')
-        self.refresh();self.progress.finish(True);self.progress.hide()
+        self.refresh();warning=getattr(value,'_ui_warning','')
+        self.progress.finish(not bool(warning),warning)
+        if not warning:self.progress.hide()
+        else:self.notes.setPlainText(warning)
         if hasattr(self.w,'desktop_layout'):self.w.desktop_layout.analysis_view_changed(self.w.desktop_layout.analysis_pages.currentIndex())
         if self._completion:self._completion()
     @Slot(str,str)
@@ -145,19 +159,33 @@ class InteractivePathPage(QWidget):
         from .display_formatters import error_text
         self.w.last_debug_error=message;message=error_text(message)
         self.progress.finish(False,message);self.notes.setPlainText(message+'\n保留上一個完整的假設節點及分析。')
+    @Slot()
     def finished(self):
         self.controls.setEnabled(not self.w.busy);self.cancel.setEnabled(False);self.thread.deleteLater();self.thread=None;self.job_id=None;self.busy=False
+        self.refresh_choices()
 
     def create_session(self):
         # Compatibility entry for callers; there is only one analysis task.
         self.w.start_analysis()
-    def transformed(self,transform):
+    def transformed(self,transform,operation_key=None):
         if not self.session or self.stale:return
+        if self.busy or self.w.busy:return
         session=self.session.fork();samples=self.samples.value()
+        transitions=dict(getattr(session,'_ui_transitions',{}))
+        if operation_key in transitions and transitions[operation_key] in session.nodes:
+            session.go(transitions[operation_key]);self.session=session;self.refresh();return
         def task(cancel):
             transform(session)
             if cancel():raise InterruptedError('分支分析已取消。')
-            session.evaluate(samples,cancel);return session
+            # A legal transition has completed. A failed *subsequent estimate*
+            # must not erase the action and make its execution look inert.
+            session._ui_warning=''
+            try:session.evaluate(samples,cancel)
+            except (TimeoutError,ValueError) as exc:
+                session.current.analysis={'selected':None,'limitations':[str(exc)],'note':'行動已完成；後續機率尚未完成，不表示失敗。'}
+                session._ui_warning='行動已完成，後續機率未完成：'+str(exc)
+            if operation_key is not None:transitions[operation_key]=session.current_id;session._ui_transitions=transitions
+            return session
         self.start(task)
     def evaluate(self):self.transformed(lambda s:None)
     def previous(self):
@@ -207,22 +235,27 @@ class InteractivePathPage(QWidget):
         pending=('代價已支付，效果尚在結算中；確認隨機結果後完成效果，不會再次扣除代價。\n' if n.pending_input_id else '待確認隨機結果。\n') if n.random_kind in {'draw','peek','prize'} else ''
         self.state_label.setText(pending+'已確認手牌：'+('、'.join(cards[k].name+f' ×{q}' for k,q in info['known_hand'].items()) or '無')+
             f"\n其餘身分未確認 {info['unknown_hand']} 張；牌庫 "+'／'.join(map(str,info['deck_sizes']))+' 張；本回合支援者'+('仍可使用' if info['supporter_available'] else '目前不能使用'))
+        doubled=[slot+'：'+str(row['physical'].get('草',0))+'張基本草能量提供'+str(row['units'].get('草',0))+'草' for slot,row in info.get('provided_energy',{}).items() if row['grass_doubled'] and row['physical'].get('草')]
+        if doubled:self.state_label.setText(self.state_label.text()+'\n繁茂：'+'；'.join(doubled))
         warnings=['原始牌局與原機率統計均未變更。',rates.get('note',''),'抽牌分支為互斥張數條件；其他卡牌仍保留可能身分與後續影響。',
             '分支率：'+('沿用原分析樣本估計。' if rates.get('source')=='shared_trials' else '依目前可能牌況精確計算。' if n.exact else '採條件抽樣估計；零樣本不代表不可能。'),
             '後續成功率使用相同規則與公開資訊策略，屬蒙地卡羅估計，不代表全域最佳策略。',
             '尚未支援的招式、對手回合及擲硬幣效果不會推定成功；請查閱卡牌資料與辨識結果。']
         if rates.get('confidence'):warnings.append('本回合估計95%區間：'+percent(rates['confidence'][0])+'～'+percent(rates['confidence'][1]))
+        if getattr(s,'rule_update_note',None):warnings.append(s.rule_update_note)
         warnings.extend(rates.get('limitations',[]));self.notes.setPlainText('\n'.join(warnings))
         recovery=n.distribution_info.get('posterior_recovery')
         if recovery:
             self.notes.append(f"原樣本未涵蓋此觀察，已從原始聯合分布補算：嘗試 {recovery.get('attempts',0)} 次，相容 {recovery.get('accepted',0)} 種；仍為近似後驗，不宣稱完整列舉。")
     def refresh_choices(self,*_):
-        self.actions.clear();self.counts.setRowCount(0);self.spins={};self.full.hide();self.counts.hide();self.catalog_button.setVisible(False);self.total.clear();self.total.hide()
+        self.actions.clear()
+        with QSignalBlocker(self.counts):self.counts.setRowCount(0)
+        self.spins={};self.full.hide();self.counts.hide();self.catalog_button.setVisible(False);self.total.clear();self.total.hide();self.draw_probability.hide()
         if not self.session:
-            self.choose.setEnabled(False);self.evaluate_action.setEnabled(False);return
+            self.choose.setEnabled(False);self.choose.setToolTip('請先完成分析，或載入一份假設路徑。');self.evaluate_action.setEnabled(False);return
         self.choose.setEnabled(not self.stale);self.evaluate_action.setEnabled(not self.stale);node=self.session.current;s=self.session
         if node.random_kind in {'draw','peek','prize'}:
-            self.title.setText(f"本次{'查看' if node.random_kind=='peek' else '抽牌'} {node.draw_count} 張；列出的0表示未取得該卡，未列出的卡牌身分保持未知。")
+            self.title.setText(f"本次{'查看' if node.random_kind=='peek' else '抽牌'} {node.draw_count} 張。點選卡名查看至少取得1張的機率；確認結果時，張數0表示沒取得，未列出的卡牌保持未知。")
             self.full.show();self.counts.show();self.catalog_button.setVisible(True);self.actions.hide()
             choices=s.draw_options(self.full.isChecked());self.fill_counts(choices,node.draw_count);self.choose.setText('確認抽牌結果')
         elif node.random_kind=='inspection':
@@ -258,11 +291,14 @@ class InteractivePathPage(QWidget):
             self.choose.setText('執行所選行動')
             if not self.actions.count():self.title.setText('目前沒有其他已支援的合法行動；未知效果表示分析不完整，不等同必然失敗。')
         if self.actions.count():self.actions.setCurrentRow(0)
+        if self.stale:self.choose.setToolTip('分析已過期，請從路徑操作選單重新分析。')
+        elif node.node_type==PathNodeType.TERMINAL:self.choose.setToolTip('已抵達指定分析期限。')
+        else:self.choose.setToolTip('確認目前所選的合法行動或結果。')
     def fill_counts(self,choices,maximum):
         self.total.show()
         self.count_limit=maximum;self.choice_data=choices;self.counts.setRowCount(len(choices));self.plus_buttons={};self.minus_buttons={}
         for row,(cid,data) in enumerate(sorted(choices.items(),key=lambda x:x[1]['name'])):
-            item=QTableWidgetItem(data['name']);item.setToolTip('、'.join(data['roles']));self.counts.setItem(row,0,item)
+            item=QTableWidgetItem(data['name']);item.setData(Qt.ItemDataRole.UserRole,cid);item.setToolTip('、'.join(data['roles']));self.counts.setItem(row,0,item)
             editor=QWidget();editor.setStyleSheet('QPushButton{padding:0px;min-height:24px;} QSpinBox{padding:0px 2px;min-height:24px;} QSpinBox::up-button,QSpinBox::down-button{width:0px;height:0px;border:none;}')
             row_layout=QHBoxLayout(editor);row_layout.setContentsMargins(2,1,2,1);row_layout.setSpacing(2)
             minus=QPushButton('−');plus=QPushButton('+');minus.setFixedWidth(28);plus.setFixedWidth(28)
@@ -270,11 +306,37 @@ class InteractivePathPage(QWidget):
             spin.setAlignment(Qt.AlignmentFlag.AlignCenter)
             for widget in (minus,spin,plus):widget.setFixedHeight(28)
             self.counts.setRowHeight(row,34)
-            minus.clicked.connect(lambda _,s=spin:s.setValue(s.value()-1));plus.clicked.connect(lambda _,s=spin:s.setValue(s.value()+1))
+            minus.clicked.connect(lambda _,s=spin,r=row:self.adjust_count(r,s,-1));plus.clicked.connect(lambda _,s=spin,r=row:self.adjust_count(r,s,1))
             for widget in (minus,spin,plus):row_layout.addWidget(widget)
             self.spins[cid]=spin;self.plus_buttons[cid]=plus;self.minus_buttons[cid]=minus;self.counts.setCellWidget(row,1,editor)
-        for spin in self.spins.values():spin.valueChanged.connect(self.update_total)
+        for row in range(self.counts.rowCount()):
+            cid=self.counts.item(row,0).data(Qt.ItemDataRole.UserRole)
+            self.spins[cid].valueChanged.connect(lambda _,r=row:self.counts.setCurrentCell(r,0))
+            self.spins[cid].valueChanged.connect(self.update_total)
+        preferred=getattr(self,'_probability_cid',None)
+        if preferred not in choices:
+            preferred=next((cid for target in self.session.targets for cid in sorted(target.ids) if cid in choices),None)
+        selected=next((r for r in range(self.counts.rowCount()) if self.counts.item(r,0).data(Qt.ItemDataRole.UserRole)==preferred),0)
+        if self.counts.rowCount():self.counts.setCurrentCell(selected,0)
         self.update_total()
+        self.update_draw_probability()
+    def adjust_count(self,row,spin,delta):
+        self.counts.setCurrentCell(row,0);spin.setValue(spin.value()+delta)
+    def update_draw_probability(self,*_):
+        if not hasattr(self,'draw_probability'):return
+        self.draw_probability.hide()
+        if not self.session or self.session.current.random_kind not in {'draw','peek','prize'}:return
+        item=self.counts.item(self.counts.currentRow(),0)
+        if item is None:return
+        cid=item.data(Qt.ItemDataRole.UserRole)
+        if cid is None:return
+        self._probability_cid=cid
+        probability=self.session.draw_card_probability(cid)
+        verb='查看到' if self.session.current.random_kind=='peek' else '抽到'
+        text=f'本次至少{verb}1張「{item.text()}」的機率：{percent(float(probability))}'
+        if self.session.current.graph_cursor or not self.session.current.exact:text+='（估計）'
+        self.draw_probability.setText(text)
+        self.draw_probability.show()
     def update_total(self):
         if not self.session or getattr(self,'_updating_counts',False):return
         self._updating_counts=True
@@ -282,21 +344,16 @@ class InteractivePathPage(QWidget):
         valid=count<=self.count_limit and (not self.full.isChecked() or n.node_type==PathNodeType.SELECTION or count==self.count_limit)
         if n.node_type==PathNodeType.COST_SELECTION:valid=count==self.count_limit
         random=n.random_kind in {'draw','peek','prize'}
-        probability=None
         if random:
             valid=valid and self.session.combination_possible(values)
-            if valid:probability=self.session.outcome_probability(values)
         for cid,spin in self.spins.items():
             limit=self.session.quantity_limit(cid,values,self.choice_data[cid]['maximum']) if random else min(self.choice_data[cid]['maximum'],self.count_limit-count+values[cid])
             spin.setMaximum(max(values[cid],limit));self.plus_buttons[cid].setEnabled(values[cid]<limit);self.minus_buttons[cid].setEnabled(values[cid]>0)
         text=f'已指定 {count}／{self.count_limit} 張'
         if random and count<=self.count_limit:text+=f'；其他卡牌 {self.count_limit-count} 張（保留未知身分）'
         if random and not self.spins:text='全部為其他卡牌'
-        if probability is not None:
-            text+='\n此抽牌結果發生率：'+percent(float(probability))
-            if n.graph_cursor:text+='（共用原分析樣本估計）'
-            if not probability and valid:text+='；原樣本未出現，仍可補算此合法結果。'
         if not valid:text+='\n此組合不符合牌庫內容、已知順序或本次張數，請調整。'
+        if n.node_type==PathNodeType.COST_SELECTION and count<self.count_limit:text+=f'\n尚需選擇 {self.count_limit-count} 張棄牌。'
         self.total.setText(text);self._updating_counts=False
         self.choose.setEnabled(valid and not self.stale);self.evaluate_action.setEnabled(valid and not self.stale)
     def transform_selection(self,session):
@@ -314,8 +371,11 @@ class InteractivePathPage(QWidget):
         if n.random_kind=='inspection':return lambda s:s.observe(selected)
         return lambda s:s.act(selected)
     def confirm(self):
-        if not self.session:return
-        try:self.transformed(self.transform_selection(self.session))
+        if not self.session or self.busy or self.w.busy:return
+        try:
+            item=self.actions.currentItem();payload=item.data(Qt.ItemDataRole.UserRole) if item else None
+            key=json.dumps([self.session.current_id,self.session.current.node_type.value,self.full.isChecked(),{k:v.value() for k,v in self.spins.items()},payload],sort_keys=True,ensure_ascii=False)
+            self.transformed(self.transform_selection(self.session),key)
         except ValueError as exc:self.w.show_error(exc)
     def preview(self):
         if not self.session:return

@@ -1,0 +1,12 @@
+{
+  "name": "ptcg-hij-full-engine",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Local-only H/I/J rules bridge; source provenance in vendor/twinleaf/UPSTREAM.json",
+  "devDependencies": {
+    "esbuild": "0.28.2"
+  },
+  "dependencies": {
+    "@progress/pako-esm": "1.0.1"
+  }
+}

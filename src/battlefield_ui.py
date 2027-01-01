@@ -196,11 +196,12 @@ class AreaFrame(CardDropFrame):
                     ability = QPushButton('特性')
                     ability.setObjectName(f'ability_{area}_{cid}')
                     ability.setFixedWidth(54)
-                    title = {'moon_cycle':'月光循環','teal_dance':'碧草之舞','flip_script':'扭轉乾坤','syrup_supply':'蜜集大蛇ex特性（附能）','meow_catch':'殺手鐧捕捉'}[key]
+                    title = {'moon_cycle':'月光循環','teal_dance':'碧草之舞','flip_script':'扭轉乾坤','syrup_supply':'熟成充能（附能並恢復HP）','meow_catch':'殺手鐧捕捉'}[key]
                     reason = ''
                     t = state.training
                     if not t or not t['turn']: reason = '請先測起手並開始回合。'
                     elif t.get('game_over'): reason = '此測試牌局已結束。'
+                    elif t.get('_path_ended'): reason = '本回合已結束，請開始下個回合。'
                     elif t.get('pending_search'): reason = '請先完成待處理的檢索。'
                     elif blocked(state,cid): reason = '火箭隊的監視塔使此特性失效。'
                     elif key in {'teal_dance','flip_script','syrup_supply'}:
@@ -287,6 +288,7 @@ class BattlefieldView(QWidget):
         for text, action in [('開始／下個回合', 'turn'), ('抽 1 張', 'draw'), ('取 1 張獎賞', 'prize'), ('查看獎賞', 'reveal')]:
             command=turn_choices.addAction(text)
             command.triggered.connect(lambda checked=False,key=action:self.training_action.emit(key))
+        command=turn_choices.addAction('白蕾雅額外取獎並結束回合（條件式）');command.triggered.connect(lambda checked=False:self.training_action.emit('briar_bonus'))
         practice.addWidget(turn_menu)
         self.opening_label = QLabel('尚未測起手')
         self.opening_label.setObjectName('cardVersion')
@@ -510,7 +512,7 @@ class EffectDialog(QDialog):
         self.cost_spins = {}
         cid = self.card.currentData()
         if cid is None:
-            self.text.setText('手牌中沒有第一批已支援效果的卡牌。')
+            self.text.setText('手牌中沒有目前支援效果的卡牌。')
             return
         card = self.state.deck.cards[cid]
         key = effect_key(card)
@@ -524,8 +526,11 @@ class EffectDialog(QDialog):
             else:
                 self.target.addItem(f'{self.state.deck.cards[target_id].name} ×{q} [{target_id}]', target_id)
         self.target.setEnabled(key in {'stretcher','switch'})
-        self.cost.setVisible(key == 'ultra_ball')
-        if key == 'ultra_ball':
+        from .shared_effects import program
+        p=program(card,'trainer');required=2 if key=='ultra_ball' else p.get('cost',{}).get('discard_hand',0) if p else 0
+        self.cost.setVisible(bool(required))
+        if required:
+            self.cost.setHorizontalHeaderLabels([f'另外丟棄 {required} 張手牌','棄牌張數'])
             for hand_id, q in self.state.zones['hand'].items():
                 available = q-(hand_id == cid)
                 if available <= 0:
@@ -534,11 +539,18 @@ class EffectDialog(QDialog):
                 self.cost.insertRow(row)
                 self.cost.setItem(row, 0, QTableWidgetItem(self.state.deck.cards[hand_id].name + f' [{hand_id}]'))
                 spin = QSpinBox()
-                spin.setRange(0, min(2, available))
+                spin.setRange(0, min(required, available))
                 self.cost.setCellWidget(row, 1, spin)
                 self.cost_spins[hand_id] = spin
 
     def value(self):
+        cid=self.card.currentData()
+        if cid:
+            from .shared_effects import program
+            if program(self.state.deck.cards[cid],'trainer'):
+                from .rule_engine import RuleEngine
+                cost={k:spin.value() for k,spin in self.cost_spins.items() if spin.value()}
+                return RuleEngine.execute(self.state,('use_card',cid,{'discard':cost} if cost else {}))
         return apply_effect(self.state, self.card.currentData(),
                             {cid: spin.value() for cid, spin in self.cost_spins.items() if spin.value()},
                             self.target.currentData(),

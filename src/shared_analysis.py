@@ -21,7 +21,7 @@ def event_key(kind,value):
 class DecisionGraph:
     def __init__(self,limit=50000):
         self.nodes=[];self.limit=limit;self.truncated=False
-        self.roots=[self.new() for _ in range(6)]
+        self.roots=[self.new() for _ in range(2)]
     def new(self):
         self.nodes.append(dict(count=0,good={},unknown={},resources={},ids=[],children={}))
         return len(self.nodes)-1
@@ -77,6 +77,18 @@ class Collector:
         metrics['selected']=tri([trial.snapshots[t.horizon.value][i]['goal_success'] for i,t in enumerate(self.targets)],mode)
         self.graph.add(policy,self.events,metrics,trial.resources,len(self.worlds)-1)
 
+class PolicyDecisionGraph:
+    """Recorded winning information-set policies, separate from MC trace IDs."""
+    def __init__(self,strategies):
+        self.nodes=[];self.roots=[];self.truncated=False
+        def visit(tree):
+            index=len(self.nodes);self.nodes.append({k:v for k,v in tree.items() if k not in {'next','branches','tied_alternatives'}})
+            if tree.get('next'):self.nodes[index]['next']=visit(tree['next'])
+            if tree.get('branches'):self.nodes[index]['branches']=[dict(label=b['label'],probability=b['probability'],next=visit(b['next'])) for b in tree['branches']]
+            if tree.get('tied_alternatives'):self.nodes[index]['ties']=[visit(t) for t in tree['tied_alternatives']]
+            return index
+        for strategy in strategies:self.roots.append(visit(strategy['policy_graph']))
+
 @dataclass
 class AnalysisResult:
     analysis_id:str
@@ -98,13 +110,19 @@ def analyze(state,targets,analysis_id=None,particle_limit=256,input_snapshot=Non
     from .interactive_path import PathSession
     from .deck_knowledge import analysis_state
     initial=analysis_state(state).clone();collector=Collector(targets,initial.deck)
-    with tracing(collector.record):report=analyze_typed(initial,targets,collector=collector,**kwargs)
+    with tracing(collector.record):report=analyze_typed(initial,targets,collector=collector,particle_limit=particle_limit,**kwargs)
     cancel=kwargs.get('cancel')
     if cancel and cancel():raise InterruptedError('分析已取消。')
     work('建立共用互動路徑與快取',nodes=len(collector.graph.nodes))
     artifact=AnalysisResult(analysis_id or uuid.uuid4().hex,initial,report)
     artifact.input_snapshot=input_snapshot
-    if collector.worlds:
+    if hasattr(collector,'search_session'):
+        artifact.path_session=collector.search_session
+        artifact.decision_graph=PolicyDecisionGraph(report['strategies']);artifact.path_session.policy_graph=artifact.decision_graph
+        artifact.path_session.analysis_id=artifact.analysis_id;artifact.path_session.input_snapshot=input_snapshot
+        artifact.path_session.legal_actions();artifact.path_session.state_summary()
+        artifact.state_cache=artifact.path_session.cache
+    elif collector.worlds:
         artifact.decision_graph=collector.graph
         artifact.path_session=PathSession.from_analysis(artifact,collector,targets,particle_limit,kwargs.get('context'))
         artifact.path_session.legal_actions()
@@ -113,7 +131,10 @@ def analyze(state,targets,analysis_id=None,particle_limit=256,input_snapshot=Non
     artifact.analysis_metadata=dict(seed=report.get('seed'),samples=report.get('samples'),
         analysis_horizon=report.get('analysis_horizon'),analyzed_deadlines=report.get('analyzed_deadlines'),
         graph_nodes=len(collector.graph.nodes),graph_truncated=collector.graph.truncated,possible_state_limit=particle_limit,
-        policy=report.get('recommended_strategy'),root_source='same_statistics_trials')
+        policy=report.get('recommended_strategy'),root_source='same_strategy_search',search_tasks=2)
     artifact.analysis_metadata['elapsed_seconds']=time.perf_counter()-started
+    if artifact.decision_graph:artifact.analysis_metadata['graph_nodes']=len(artifact.decision_graph.nodes)
+    if report.get('strategy_comparison'):
+        for strategy in report['strategies']:strategy['analysis_id']=artifact.analysis_id
     work('共用統計與互動路徑已就緒',nodes=len(collector.graph.nodes))
     return artifact

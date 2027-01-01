@@ -28,7 +28,7 @@ def explain_action(state, action):
         'ability':'目前場面與代價符合特性條件；發動後依實際抽到／檢索到的牌重新選擇下一步。',
         'search':'依目前缺少的目標與可用元件選擇檢索；先支付代價，再查看牌庫，找不到時也不退還代價。',
         'recover':'棄牌堆已有可補足目標或建立後續操作的卡，支付物品後回收。',
-        'supporter':'目標仍未補足，且支援者次數允許；使用洗手抽牌，依新手牌重新判斷。',
+        'supporter':'目標仍未補足，且支援者次數允許；結算這張支援者的效果後，依新手牌重新判斷。',
         'item_draw':'使用已辨識的物品抽牌模板，依新手牌重新選擇下一步。',
         'zone_action':'依目前目標使用已支援的查看／檢索／回收效果，支付使用卡後才處理選擇。',
         'goal_supporter':'已取得目標支援者且使用次數可用；實際使用後保留成功紀錄。',
@@ -41,7 +41,8 @@ def describe_next(state, action):
     if kind == 'place': return f'將{state.deck.cards[source].name}放到{BOARD_SLOTS[argument]}。'
     if kind == 'ability':
         cid = top_pokemon(state,source)
-        cost = f'，棄掉1張{state.deck.cards[argument].name}' if argument else ''
+        if isinstance(argument,dict):cost='，棄掉'+names(card_rows(state,argument)) if argument else ''
+        else:cost = f'，棄掉1張{state.deck.cards[argument].name}' if argument else ''
         return f'發動{BOARD_SLOTS[source]}的{state.deck.cards[cid].name}特性{cost}。'
     cost = '，另棄2張非關鍵卡' if kind=='search' and argument else ''
     target = f'，回收{state.deck.cards[argument].name}' if kind=='recover' else ''
@@ -62,6 +63,7 @@ def action_condition(state,action):
         text=f'{BOARD_SLOTS[source]}的「{state.deck.cards[cid].name}」仍可發動特性'
         if key=='teal_dance':text+='，且手上有基本草能量'
         elif key=='moon_cycle':text+='，且場上有太陽岩、手上有基本鬥能量'
+        elif key=='shared_draw' and isinstance(argument,dict) and argument:text+='，且手牌可支付'+str(sum(argument.values()))+'張棄牌代價'
         return text
     text=f'手上有「{state.deck.cards[source].name}」，且符合使用條件'
     if kind=='search' and argument:text+='、能另棄2張非關鍵卡'

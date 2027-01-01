@@ -29,13 +29,16 @@ def verified_tool(card):
     # ordinary printed Tool is verified; unknown special attachment text is N/A.
     return card.name=='勇氣護符' and card.subtype=='寶可夢道具' and normalize(card.effect_text)==normalize(CHARM_TEXT)
 
+def verified_forest(card):
+    return card.kind=='trainer' and card.subtype=='競技場卡' and card.name=='活力森林' and normalize(card.effect_text)==normalize(FOREST_TEXT)
+
 
 def forest_override(state,evolution,slot):
     current=top_pokemon(state,slot)
-    if not current or state.is_first_turn:return False
+    if not current or state._rule_value('turn',1)<=1:return False
     before,after=profile(state.deck.cards[current]),profile(state.deck.cards[evolution])
-    return bool(before and after and before.get('type')==after.get('type')=='Grass' and any(
-        q and state.deck.cards[k].name=='活力森林' and normalize(state.deck.cards[k].effect_text)==normalize(FOREST_TEXT)
+    return bool(before and after and state.deck.cards[current].name==after.get('evolves_from') and before.get('type')==after.get('type')=='Grass' and any(
+        q and verified_forest(state.deck.cards[k])
         for k,q in state.battlefield['stadium'].items()))
 
 

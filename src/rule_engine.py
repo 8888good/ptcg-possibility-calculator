@@ -16,14 +16,20 @@ def value(goal):return getattr(goal,'value',goal)
 
 
 ABILITY_NAMES={'teal_dance':'碧草之舞','flip_script':'扭轉乾坤','syrup_supply':'熟成充能',
-               'moon_cycle':'月光循環','meow_catch':'殺手鐧捕捉'}
+               'moon_cycle':'月光循環','meow_catch':'殺手鐧捕捉','overgrowth':'繁茂'}
 
 
 def ability_matches(key,requested):
     return not requested or (key is not None and normalize(str(requested)) in {normalize(key),normalize(ABILITY_NAMES.get(key,''))})
 
 
-def matches_ability(card,requested):return ability_matches(ability_key(card),requested)
+def matches_ability(card,requested):
+    from .current_turn_effects import passive_key
+    from .shared_effects import binding
+    row=binding(card)
+    if row and row.get('scope')=='ability':
+        return not requested or normalize(str(requested)) in {normalize('shared_draw'),normalize(row['ability_name'])}
+    return ability_matches(ability_key(card) or passive_key(card),requested)
 
 
 class RuleEngine:
@@ -33,11 +39,12 @@ class RuleEngine:
         return data
 
     @staticmethod
-    def supporter_status(state):
+    def supporter_status(state,card=None):
         t=RuleEngine.context(state)
+        from .shared_effects import first_turn_allowed
         if t.get('supporter_locked'):return False,'本回合受到支援者使用限制。'
         if t.get('turn',1)<1 or t.get('game_over'):return False,'目前不是可操作的自己回合。'
-        if t.get('turn',1)==1 and t.get('first_player',False) and not t.get('allow_first_turn_supporter',False):return False,'先攻第一回合不能使用支援者。'
+        if t.get('turn',1)==1 and t.get('first_player',False) and not t.get('allow_first_turn_supporter',False) and not (card and first_turn_allowed(card)):return False,'先攻第一回合不能使用支援者。'
         count=t.get('supporter_usage_count',int(bool(t.get('supporter_used',False))))
         limit=t.get('supporter_usage_limit',1)
         if type(count) is not int or type(limit) is not int or min(count,limit)<0:return None,'支援者使用次數／上限資料不完整。'
@@ -54,8 +61,8 @@ class RuleEngine:
         if g=='resolve_effect':
             if c.subtype=='競技場卡':return ((True,'') if c.name=='活力森林' and normalize(c.effect_text)==normalize(FOREST_TEXT) else (None,'此競技場效果尚未實作。'))
             if c.subtype=='寶可夢道具':return None,'道具附加與效果生效分開；此道具效果尚未實作。'
-            if ability_key(c)=='syrup_supply':return None,'蜜集大蛇特性僅實作附能，恢復HP效果尚未實作。'
-            if c.kind in {'basic_pokemon','pokemon'} and not ability_key(c):return None,'此寶可夢沒有已實作的效果；進場與效果生效分開。'
+            from .current_turn_effects import passive_key
+            if c.kind in {'basic_pokemon','pokemon'} and not (ability_key(c) or passive_key(c)):return None,'此寶可夢沒有已實作的效果；進場與效果生效分開。'
         if c.kind in {'basic_pokemon','pokemon'}:
             return (True,'') if c.kind=='basic_pokemon' or profile(c) else (None,'尚缺此寶可夢的進化資料。')
         if c.kind=='basic_energy':return True,''
@@ -63,6 +70,15 @@ class RuleEngine:
         if c.subtype=='競技場卡':return True,''
         if c.subtype=='寶可夢道具':return (True,'') if verified_tool(c) else (None,'此道具的特殊附加條件尚未核對。')
         key=effect_key(c)
+        from .zone_effects import spec as zone_spec,validate_catalogue
+        zs=zone_spec(c)
+        if zs and key and key.startswith('zone_'):
+            try:validate_catalogue(state,zs)
+            except ValueError as exc:return None,str(exc)
+        from .shared_effects import program,draw_status
+        if program(c,'trainer'):
+            allowed,reason=draw_status(state,cid)
+            if allowed is None:return None,reason
         if key in {'pokepad','gong','zone_bug','zone_lana','zone_dawn'}:
             try:validate_search_catalogue(state,'pokepad' if key=='zone_lana' else ('gong' if key.startswith('zone_') else key))
             except ValueError as exc:return None,str(exc)
@@ -76,10 +92,13 @@ class RuleEngine:
         if g in {'activate_ability','resolve_effect'} and ability and not matches_ability(c,ability):return False,'此版本沒有指定的特性。'
         if g in {'acquire','hold_at_end_of_turn','complete_combo'}:return True,''
         if t.get('game_over') or t.get('turn',1)<1:return False,'目前不是可操作的自己回合。'
+        if t.get('_path_ended'):return False,'本回合已結束。'
+        from .current_turn_effects import passive_key,passive_active,use_condition
+        if g=='resolve_effect' and passive_key(c):return (True,'持續特性自動生效，無須按鈕發動。') if passive_active(state,cid) else (False,'持續特性來源尚未在場上或已被消除。')
         field_goal=g in {'activate_ability','resolve_effect'} and (ability_key(c) or c.subtype=='競技場卡')
         if check_hand and not field_goal and state.zones['hand'].get(cid,0)<1:return False,'目標卡目前不在手牌。'
         if c.subtype=='支援者卡':
-            allowed,reason=RuleEngine.supporter_status(state)
+            allowed,reason=RuleEngine.supporter_status(state,c)
             if not allowed:return allowed,reason
         if c.subtype=='物品卡' and t.get('item_locked'):return False,'本回合受到物品使用限制。'
         if c.subtype=='寶可夢道具' and t.get('tool_locked'):return False,'目前禁止附加寶可夢道具。'
@@ -91,6 +110,9 @@ class RuleEngine:
         if t.get('evolution_locked') and (new_effect_key(c)=='rare_candy' or (field_goal and c.subtype=='競技場卡')):return False,'目前禁止進化。'
         if field_goal and ability_key(c) and t.get('ability_locked'):return False,'目前禁止使用特性。'
         if (effect_key(c) in {'ultra_ball','pokepad','gong','zone_bug','zone_dawn'} or new_effect_key(c)=='nest_ball' or (field_goal and ability_key(c)=='meow_catch')) and t.get('search_locked'):return False,'目前禁止牌庫檢索。'
+        if effect_key(c) in {'red_card','briar'}:
+            allowed,reason=use_condition(state,effect_key(c))
+            if not allowed:return allowed,reason
         actions=RuleEngine._actions(state,cid,g,destination,ability,check_hand)
         return (True,'') if actions else (False,'目前缺少合法目標、代價、場上空位或可用次數。')
 
@@ -103,17 +125,38 @@ class RuleEngine:
     @staticmethod
     def _actions(state,cid,g,destination='',ability='',check_hand=True,protected_ids=()):
         c=state.deck.cards[cid];t=RuleEngine.context(state);hand=state.zones['hand'];actions=[]
+        from .current_turn_effects import passive_key
+        if g=='resolve_effect' and passive_key(c):return []
         slots=[destination] if destination in BOARD_SLOTS else list(field_slots(state))
         if g in {'activate_ability','resolve_effect'} and ability_key(c):
             if t.get('ability_locked') or blocked(state,cid):return []
             for slot in field_slots(state):
                 if top_pokemon(state,slot)!=cid:continue
                 if destination and slot!=destination:continue
+                if ability_key(c)=='shared_draw':
+                    from .shared_effects import cost_options
+                    if RuleEngine._ability_legal(state,slot):
+                        actions.extend(('use_ability',cid,dict(slot=slot,**({'discard':cost} if cost else {}))) for cost in cost_options(state,cid,protected_ids))
+                    continue
+                from .zone_effects import spec as zone_spec,energy_options
+                zs=zone_spec(c)
+                if zs and zs.get('attach_count',1)>1:
+                    for cost in energy_options(state,zs):
+                        if not RuleEngine._ability_legal(state,slot,cost):continue
+                        for dest in (field_slots(state) if zs['destination']=='own_pokemon' else [None]):
+                            arg=dict(slot=slot,attachment_cost=cost)
+                            if dest:arg['destination']=dest
+                            actions.append(('use_ability',cid,arg))
+                    continue
                 energies=[k for k,q in hand.items() if q and state.deck.cards[k].kind=='basic_energy']
-                args=[None] if ability_key(c) in {'flip_script','meow_catch'} else energies
+                args=[None] if ability_key(c) in {'flip_script','meow_catch','shared_draw'} else energies
                 for energy in args:
                     if not RuleEngine._ability_legal(state,slot,energy):continue
-                    actions.append(('use_ability',cid,dict(slot=slot,energy=energy)))
+                    destinations=field_slots(state) if ability_key(c)=='syrup_supply' else [None]
+                    for dest in destinations:
+                        args=dict(slot=slot,energy=energy)
+                        if dest:args['destination']=dest
+                        actions.append(('use_ability',cid,args))
             return actions
         if g=='resolve_effect' and c.subtype=='競技場卡':
             if not state.battlefield['stadium'].get(cid,0):return []
@@ -132,15 +175,23 @@ class RuleEngine:
         if c.kind=='basic_energy':
             if not t.get('energy_attached') and not t.get('energy_attachment_locked'):
                 actions.extend(('play_card',cid,slot) for slot in slots if top_pokemon(state,slot))
-            if c.basic_energy_type=='草' and not t.get('ability_locked'):
+            if not t.get('ability_locked'):
                 for source_slot in field_slots(state):
                     source=top_pokemon(state,source_slot);key=ability_key(state.deck.cards[source])
                     if key not in {'teal_dance','syrup_supply'}:continue
+                    from .zone_effects import spec as zone_spec,energy_options
+                    zs=zone_spec(state.deck.cards[source])
+                    if zs['energy_type']!=c.basic_energy_type:continue
                     for dest in (slots if key=='syrup_supply' else [source_slot]):
                         if destination and dest!=destination:continue
-                        if not RuleEngine._ability_legal(state,source_slot,cid):continue
                         if not top_pokemon(state,dest):continue
-                        actions.append(('use_ability',source,dict(slot=source_slot,energy=cid,destination=dest)))
+                        if zs['attach_count']>1:
+                            for cost in energy_options(state,zs):
+                                if cid in cost and RuleEngine._ability_legal(state,source_slot,cost):
+                                    arg=dict(slot=source_slot,attachment_cost=cost)
+                                    if zs['destination']=='own_pokemon':arg['destination']=dest
+                                    actions.append(('use_ability',source,arg))
+                        elif RuleEngine._ability_legal(state,source_slot,cid):actions.append(('use_ability',source,dict(slot=source_slot,energy=cid,destination=dest)))
             return actions
         if c.subtype=='競技場卡':
             if not t.get('stadium_played') and not any(q and state.deck.cards[k].name==c.name for k,q in state.battlefield['stadium'].items()):return [('play_card',cid,'stadium')]
@@ -152,6 +203,7 @@ class RuleEngine:
                 if top_pokemon(state,slot) and count<limit:actions.append(('attach_tool',cid,slot))
             return actions
         newkey=new_effect_key(c);key=effect_key(c)
+        if key in {'red_card','briar'}:return [('use_card',cid,{})]
         if newkey=='nest_ball':
             return [('nest_ball',cid,dict(slot=slot)) for slot in [f'bench{i}' for i in range(1,6)] if not top_pokemon(state,slot)] if state.deck_size() else []
         if newkey=='rare_candy':return [('rare_candy',cid,dict(slot=slot,evolution=evo)) for slot,evo in candy_pairs(state) if not destination or destination==slot]
@@ -177,6 +229,9 @@ class RuleEngine:
             return [('use_card',cid,{})] if eligible(state,key,pool) and (s['zone']=='discard' or state.deck_size()) else []
         if key=='boss':return [('use_card',cid,{})] if t.get('opponent_bench_available',True) else []
         if key in {'lillie','auto_draw','auto_shuffle_draw'}:
+            from .shared_effects import program,draw_status,cost_options
+            if program(c,'trainer'):
+                return [('use_card',cid,{'discard':cost} if cost else {}) for cost in cost_options(state,cid,protected_ids)] if draw_status(state,cid)[0] is True else []
             return [('use_card',cid,{})] if state.deck_size() or (key!='auto_draw' and sum(hand.values())>1) else []
         return []
 
@@ -193,6 +248,9 @@ class RuleEngine:
         t=RuleEngine.context(state);cid=top_pokemon(state,slot)
         if not cid or t.get('pending_search') or t.get('ability_locked') or blocked(state,cid):return False
         key=ability_key(state.deck.cards[cid])
+        if key=='shared_draw':
+            from .shared_effects import ability_status
+            return ability_status(state,slot)[0] is True
         if key in {'teal_dance','flip_script','syrup_supply'}:
             from .zone_effects import ability_status
             return not ability_status(state,slot,energy)
@@ -209,16 +267,8 @@ class RuleEngine:
 
     @staticmethod
     def _place(state,cid,slot):
-        if forest_override(state,cid,slot):
-            # The old manual core knows normal timing only. Normalize timing on
-            # a clone for this exact verified override, then restore history.
-            probe=state.clone();entered=dict(probe.training.get('entered_turn',{}));evolved=dict(probe.training.get('evolved_turn',{}))
-            probe.training.setdefault('entered_turn',{})[slot]=max(0,probe.training['turn']-1)
-            probe.training.setdefault('evolved_turn',{}).pop(slot,None)
-            result=play_hand_to_slot(probe,cid,slot)
-            result.training['entered_turn']=entered;result.training['evolved_turn']=evolved
-            result.training.setdefault('evolved_turn',{})[slot]=result.training['turn']
-            return result
+        # Desktop drag/drop, legacy policy, and strategy search share the same
+        # printed evolution rule. No clone-only timing rewrite is necessary.
         return play_hand_to_slot(state,cid,slot)
 
     @staticmethod
@@ -239,7 +289,7 @@ class RuleEngine:
         elif kind=='nest_ball':new=begin_nest_search(new,cid,arg['slot'])
         elif kind=='rare_candy':new=use_candy(new,cid,arg['slot'],arg['evolution'])
         elif kind=='use_stadium':new=RuleEngine._place(new,arg['evolution'],arg['slot'])
-        elif kind=='use_ability':new=use_ability(new,arg['slot'],arg.get('energy'),arg.get('destination'))
+        elif kind=='use_ability':new=use_ability(new,arg['slot'],arg.get('discard') if ability_key(c)=='shared_draw' else arg.get('attachment_cost',arg.get('energy')),arg.get('destination'))
         elif kind=='use_card':new=apply_effect(new,cid,discard=arg.get('discard'),target=arg.get('target'),defer_search=True)
         else:raise ValueError('未知的目標操作。')
         if supporter:
@@ -257,25 +307,26 @@ class RuleEngine:
         if not pending:return state
         select=selector or (lambda paid,ids:sorted(ids)[0] if ids else None)
         key=pending.get('key','ultra_ball') if isinstance(pending,dict) else 'ultra_ball'
+        zone=pending.get('zone','deck') if isinstance(pending,dict) else 'deck'
         from .analysis_trace import record
         from collections import Counter
-        pool=(pending['visible_top'] if key=='zone_bug' else state.zones['discard'] if key in {'zone_energy','zone_lana'} else Counter(state.training['deck_order']))
+        pool=(pending['visible_top'] if zone=='deck_top' else state.zones['discard'] if zone=='discard' else Counter(state.training['deck_order']))
         record('inspection',{k:q for k,q in pool.items() if q})
         if key=='nest_ball':
             ids=[k for k in set(state.training['deck_order']) if state.deck.cards[k].kind=='basic_pokemon']
             target=select(state,ids);record('selection',[target] if target else [])
             return finish_direct_search(state,target)
         if key.startswith('zone_'):
-            from .zone_effects import choices,finish
-            pool=choices(state);selected=[];stages=set()
+            from .zone_effects import choices,finish,stage_allowed,by_key
+            pool=choices(state);selected=[];stages=Counter()
             for _ in range(pending['count']):
-                ids=[k for k,q in pool.items() if q and (key!='zone_dawn' or profile(state.deck.cards[k])['stage'] not in stages)]
+                ids=[k for k,q in pool.items() if q and stage_allowed(state,key,k,stages)]
                 view=finish(state,selected) if selected else state
                 target=select(view,ids)
                 if target is None:break
                 if target not in ids:raise ValueError('檢索選擇不合法。')
                 selected.append(target);pool[target]-=1
-                if key=='zone_dawn':stages.add(profile(state.deck.cards[target])['stage'])
+                if by_key(key).get('per_stage_limit'):stages[profile(state.deck.cards[target])['stage']]+=1
             record('selection',selected)
             return finish(state,selected)
         target=select(state,eligible_targets(state,key));record('selection',[target] if target else [])

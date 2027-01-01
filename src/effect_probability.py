@@ -45,12 +45,15 @@ def sample_world(state, rng, context=None):
     rng.shuffle(unknown)
     public_keys = ('turn', 'first_player', 'supporter_used', 'abilities_used', 'energy_attached',
                    'stadium_played', 'entered_turn', 'evolved_turn', 'bench_trigger')
-    old = dict(state.rule_context) if 'public_goal_progress' in state.rule_context else {}
+    old = dict(state.rule_context)
     old.update(state.turn_conditions);old.update(context or {})
     old.update(state.training or {})
     if state.training is not None:old['own_knocked_out_last_turn']=state.training.get('own_knocked_out_last_turn',False)
     public_keys+=('own_knocked_out_last_turn','ability_source_tokens')
-    public = {key: old[key] for key in public_keys if key in old}
+    from .current_turn_effects import PUBLIC_KEYS
+    public_keys+=PUBLIC_KEYS
+    from copy import deepcopy
+    public = {key: deepcopy(old[key]) for key in public_keys if key in old}
     if old.get('full_deck_observed'):
         public.update(search_observed=True,full_deck_observed=True,deck_knowledge_source=old.get('deck_knowledge_source','deck_search'))
     new.training = dict(public, seed=rng.getrandbits(64), mulligans=0, rng_step=0,
@@ -123,6 +126,7 @@ class Policy:
             # rather than spend the only search on one of several other goals.
             score += 230 if self.require_meow and self.entry_priority=='meow_first' else 30
         key = self.effects[cid]
+        if self.abilities[cid]=='shared_draw' and free and card.kind=='basic_pokemon':score+=35
         if self.abilities[cid] in {'teal_dance','flip_script'} and free:
             if self.abilities[cid]=='teal_dance' or(t.get('own_knocked_out_last_turn') and not t.get('abilities_used',{}).get('flip_script')):score+=35
         if self.abilities[cid]=='teal_dance' and free and self.mode=='AND':
@@ -137,8 +141,8 @@ class Policy:
         if card.kind=='basic_energy' and card.basic_energy_type=='草' and self.teal_resources(state)[1]:score+=24
         if key and key.startswith('zone_') and (card.subtype!='支援者卡' or(not t['supporter_used'] and not(t['turn']==1 and t['first_player']))):score+=15
         spec=template(card)
-        if key in {'auto_draw','auto_shuffle_draw'} and (not spec['supporter'] or
-                (not t['supporter_used'] and not(t['turn']==1 and t['first_player']))):score+=20
+        from .rule_engine import RuleEngine
+        if key in {'auto_draw','auto_shuffle_draw'} and (not spec['supporter'] or RuleEngine.supporter_status(state,card)[0] is True):score+=20
         if key == 'lillie' and not t['supporter_used'] and not (t['turn'] == 1 and t['first_player']):
             score += 20
         if key in {'ultra_ball', 'pokepad', 'gong', 'stretcher'}:
@@ -191,8 +195,19 @@ class Policy:
         from .zone_effects import ability_status,spec as zone_spec,eligible as zone_eligible
         for slot in field_slots(state):
             cid=top_pokemon(state,slot)
+            if self.abilities[cid]=='shared_draw':
+                from .shared_effects import ability_status as shared_status,cost_options
+                if shared_status(state,slot)[0] is True:
+                    costs=cost_options(state,cid)
+                    if costs:
+                        cost=min(costs,key=lambda row:sum(q*self.value(state,k) for k,q in row.items()))
+                        options.append((70,('ability',slot,cost)))
             if self.abilities[cid] in {'teal_dance','flip_script'} and not ability_status(state,slot):
-                energy=next((k for k,q in hand.items() if q and state.deck.cards[k].kind=='basic_energy' and state.deck.cards[k].basic_energy_type=='草'),None) if self.abilities[cid]=='teal_dance' else None
+                energy=None
+                if self.abilities[cid]=='teal_dance':
+                    from .zone_effects import energy_options
+                    cost=min(energy_options(state,zone_spec(state.deck.cards[cid])),key=lambda row:sum(q*self.value(state,k) for k,q in row.items()))
+                    energy=next(iter(cost)) if sum(cost.values())==1 else cost
                 options.append((70,('ability',slot,energy)))
         if moon and sun and not used.get('moon_cycle') and state.deck_size():
             energy = [cid for cid, q in hand.items() if q and state.deck.cards[cid].kind == 'basic_energy' and state.deck.cards[cid].basic_energy_type == '鬥']
@@ -225,7 +240,7 @@ class Policy:
                          (card.name == '太陽岩' and not sun))
                 if setup:
                     options.append((45, ('place', cid, free)))
-                if self.abilities[cid] in {'teal_dance','flip_script'} and self.value(state,cid)>0:
+                if self.abilities[cid] in {'teal_dance','flip_script','shared_draw'} and card.kind=='basic_pokemon' and self.value(state,cid)>0:
                     options.append((45,('place',cid,free)))
                 if self.allow_meow and self.abilities[cid] == 'meow_catch' and not used.get('killer') and not blocked(state, cid) and self.allowed['meow_catch'] and state.deck_size():
                     options.append((200 if self.require_meow else 55, ('place', cid, free)))
@@ -260,9 +275,15 @@ class Policy:
                     options.append((90 + min(30, self.value(state, best)/10), ('recover', cid, best)))
             elif key in {'auto_draw','auto_shuffle_draw'}:
                 spec=template(card)
-                legal=not spec['supporter'] or (not t['supporter_used'] and not(t['turn']==1 and t['first_player']))
-                can_draw=bool(state.deck_size() or (key=='auto_shuffle_draw' and sum(hand.values())>1))
-                if legal and can_draw:options.append((20+spec['count'],('supporter' if spec['supporter'] else 'item_draw',cid,None)))
+                from .rule_engine import RuleEngine
+                from .shared_effects import draw_count
+                if RuleEngine.legality(state,cid)[0] is True:
+                    count=draw_count(state,cid) if spec.get('shared_template') else spec['count']
+                    from .shared_effects import cost_options
+                    costs=cost_options(state,cid) if spec.get('shared_template') else [{}]
+                    if costs:
+                        cost=min(costs,key=lambda row:sum(q*self.value(state,k) for k,q in row.items()))
+                        options.append((20+count,('supporter' if spec['supporter'] else 'item_draw',cid,cost or None)))
             elif key == 'lillie' and not t['supporter_used'] and not (t['turn'] == 1 and t['first_player']) and (state.deck_size() or sum(hand.values()) > 1):
                 options.append((20, ('supporter', cid, None)))
             elif key=='boss' and any(cid in target.ids for target in self.targets) and not t['supporter_used'] and not (t['turn']==1 and t['first_player']) and t.get('opponent_bench_available',True):
@@ -287,11 +308,12 @@ class Policy:
             action = self.action(state)
             if goal(state):
                 from .goal_progress import use_alone_finishes
+                from .rule_engine import RuleEngine
+                from .shared_effects import program
                 automatic=next((cid for cid,q in state.zones['hand'].items() if q and
                     self.effects[cid] in {'auto_draw','auto_shuffle_draw'} and use_alone_finishes(state,cid,self.targets,self.mode)
-                    and (not template(state.deck.cards[cid])['supporter'] or
-                         (not state.training['supporter_used'] and not(state.training['turn']==1 and state.training['first_player'])))
-                    and (state.deck_size() or (self.effects[cid]=='auto_shuffle_draw' and sum(state.zones['hand'].values())>1))),None)
+                    and not (program(state.deck.cards[cid]) or {}).get('cost',{}).get('discard_hand',0)
+                    and RuleEngine.legality(state,cid)[0] is True),None)
                 if automatic:
                     before=state;spec=template(state.deck.cards[automatic])
                     state=apply_effect(state,automatic)
@@ -326,7 +348,7 @@ class Policy:
                 state = apply_effect(state, source, discard=argument, defer_search=True)
                 state = self.search(state)
             else:
-                state = apply_effect(state, source, target=argument)
+                state = apply_effect(state, source, discard=argument if isinstance(argument,dict) else None,target=argument if not isinstance(argument,dict) else None)
             if trace is not None:
                 from .adaptive_presentation import visible_condition, explain_action, describe_next, outcome_condition
                 step = action_step(before, state, action, phase)

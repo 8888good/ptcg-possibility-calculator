@@ -17,7 +17,7 @@ def positive(value):return isinstance(value,(int,float)) and math.isfinite(value
 def text(value):return escape(str(value))
 
 def resource_text(cost):
-    labels={'actions':'行動','cards_used':'使用卡牌','cards_discarded':'進入棄牌區'}
+    labels={'actions':'行動','cards_used':'使用卡牌','cards_discarded':'進入棄牌區','cards_consumed':'累積卡牌消耗期望值'}
     return '；'.join(f'{labels[k]} {v:.1f}' for k,v in cost.items() if k in labels) or '沒有額外消耗'
 
 def error_text(error):

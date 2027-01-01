@@ -31,6 +31,9 @@ def profile(card):
     p = PROFILES.get(card.card_id)
     digest = hashlib.sha256(normalized(card.effect_text).encode()).hexdigest()
     if p and p['name'] == card.name and p['effect_hash'] == digest:return p
+    from .shared_effects import profile as shared_profile
+    shared=shared_profile(card)
+    if shared and shared.get('type') in {'Grass','Fire','Water','Lightning','Psychic','Fighting','Darkness','Metal','Dragon','Colorless'}:return shared
     from .auto_support import validated_profile
     return validated_profile(card)
 
@@ -43,6 +46,8 @@ def ability_key(card):
         return 'moon_cycle'
     if card.name == '喵喵ex' and normalized(card.effect_text) == normalized(MEOW_TEXT):
         return 'meow_catch'
+    from .shared_effects import program
+    if program(card,'ability'):return 'shared_draw'
     return None
 
 
@@ -61,7 +66,9 @@ def field_slots(state):
 
 def blocked(state, cid):
     # Currently only this verified Colorless ability source needs the stadium.
-    return ability_key(state.deck.cards[cid]) == 'meow_catch' and any(q and tower(state.deck.cards[k]) for k, q in state.battlefield['stadium'].items())
+    card=state.deck.cards[cid];p=profile(card)
+    colorless=ability_key(card)=='meow_catch' or bool(p and p.get('type')=='Colorless')
+    return colorless and any(q and tower(state.deck.cards[k]) for k,q in state.battlefield['stadium'].items())
 
 
 def validate_search_catalogue(state, key):
@@ -102,7 +109,7 @@ def apply_extra_effect(state, cid, target=None, defer_search=False):
         if target not in search_targets(state, key) or not top_pokemon(state, 'active'):
             raise ValueError('請選擇有寶可夢的備戰席，且戰鬥場必須有寶可夢。')
         new.battlefield['active'], new.battlefield[target] = new.battlefield[target], new.battlefield['active']
-        for field in ('entered_turn', 'evolved_turn','ability_source_tokens'):
+        for field in ('entered_turn', 'evolved_turn','ability_source_tokens','damage_by_slot'):
             table = new.training.setdefault(field, {})
             a, b = table.pop('active', None), table.pop(target, None)
             if b is not None: table['active'] = b
@@ -146,9 +153,12 @@ def play_hand_to_slot(state, cid, slot):
         p = profile(card)
         if not current or not p or state.deck.cards[current].name != p.get('evolves_from'):
             raise ValueError('進化對象不符，或此版本的進化資料尚未核對。')
-        if t and slot not in t.get('entered_turn', {}):
+        from .goal_effects import forest_override
+        forest=forest_override(state,cid,slot)
+        if t and t.get('evolution_locked'):raise ValueError('目前禁止進化，活力森林不會解除進化封鎖。')
+        if t and slot not in t.get('entered_turn', {}) and not forest:
             raise ValueError('此舊場面的入場回合尚未記錄，不能推定可進化；請用測起手建立新場面。')
-        if t and (turn <= 1 or t.get('entered_turn', {}).get(slot, 0) >= turn or t.get('evolved_turn', {}).get(slot) == turn):
+        if t and (turn <= 1 or t.get('entered_turn', {}).get(slot, 0) >= turn or t.get('evolved_turn', {}).get(slot) == turn) and not forest:
             raise ValueError('第一個自己的回合、剛入場或本回合已進化的寶可夢不能正常進化。')
     elif card.kind in {'basic_energy', 'special_energy'}:
         if not current: raise ValueError('能量必須附在有寶可夢的位置。')
@@ -181,6 +191,11 @@ def play_hand_to_slot(state, cid, slot):
             if turn and slot.startswith('bench') and ability_key(card) == 'meow_catch' and not nt.get('abilities_used', {}).get('killer') and not blocked(new, cid):
                 nt['bench_trigger'] = {'cid':cid, 'slot':slot, 'turn':turn}
         if card.kind == 'pokemon': nt.setdefault('evolved_turn', {})[slot] = turn
+        if card.kind in {'basic_pokemon','pokemon'} and ability_key(card)=='shared_draw':
+            from .shared_effects import program
+            from .zone_effects import source_token
+            if not program(card,'ability').get('group'):
+                nt.setdefault('abilities_used',{}).pop('shared:'+source_token(new,slot),None)
         if card.kind in {'basic_energy','special_energy'}: nt['energy_attached'] = True
         if card.subtype == '競技場卡': nt['stadium_played'] = True
         core.log(new, '從手牌放置 '+card.name+' 至 '+BOARD_SLOTS[slot]+'。')
@@ -199,6 +214,9 @@ def use_ability(state, slot, energy=None,destination=None):
     if not cid or not ability_key(state.deck.cards[cid]): raise ValueError('此位置沒有已支援特性的寶可夢。')
     if blocked(state, cid): raise ValueError('火箭隊的監視塔使無屬性寶可夢失去特性。')
     key = ability_key(state.deck.cards[cid])
+    if key=='shared_draw':
+        from .shared_effects import use_ability as shared_ability
+        return shared_ability(state,slot,energy if isinstance(energy,dict) else None)
     if key in {'teal_dance','flip_script','syrup_supply'}:
         from .zone_effects import use_zone_ability
         return use_zone_ability(state,slot,energy,destination)

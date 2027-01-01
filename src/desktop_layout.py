@@ -28,11 +28,9 @@ class DesktopLayout(QObject):
         for index,title in enumerate(('牌組管理','牌局設定','機率分析')):w.tabs.setTabText(index,title)
         self.strategy_page=QWidget();layout=QVBoxLayout(self.strategy_page)
         self.strategy_conditions=QLabel();self.strategy_conditions.setWordWrap(True);self.strategy_conditions.setTextFormat(Qt.TextFormat.PlainText);layout.addWidget(self.strategy_conditions)
-        self.strategy_table=QTableWidget(0,3);self.strategy_table.setHorizontalHeaderLabels(['策略','指定目標達成','預期資源消耗'])
-        self.strategy_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
-        self.strategy_table.setWordWrap(True);self.strategy_table.setMaximumHeight(200);layout.addWidget(self.strategy_table)
-        self.strategy_steps=QTextEdit();self.strategy_steps.setReadOnly(True);layout.addWidget(self.strategy_steps,1)
-        self.more_button=QPushButton('顯示更多策略');self.more_button.setCheckable(True);self.more_button.toggled.connect(self.set_more);layout.addWidget(self.more_button)
+        from .analysis_widgets import StrategyRecommendations
+        self.recommendations=StrategyRecommendations();layout.addWidget(scroll(self.recommendations),1)
+        self.strategy_steps=self.recommendations.legacy
         w.tabs.addTab(self.strategy_page,'推薦策略')
         self.restructure_analysis();self.menus();self.simplify_toolbars();self.set_theme(False)
         self.chrome=[w.centralWidget().layout().itemAt(i).widget() for i in (0,1,2)]
@@ -102,7 +100,7 @@ class DesktopLayout(QObject):
         self.action(file,'新增牌組',self.new_deck)
         self.action(imports,'從官方訓練家網站匯入',lambda:self.go_import())
         self.action(imports,'貼上文字或牌組代碼',w.paste_data)
-        self.action(imports,'JSON／CSV／文字檔',w.open_file,'Ctrl+O')
+        self.action(imports,'JSON／CSV／文字檔（牌組、牌局或分析報告）',w.open_file,'Ctrl+O')
         exports=file.addMenu('匯出');self.action(exports,'牌組CSV',w.export_deck);self.action(exports,'牌局JSON／另存新檔',w.export_state)
         self.action(exports,'完整分析JSON',w.export_report)
         self.action(file,'儲存牌局',w.save_session,'Ctrl+S');self.action(file,'載入牌局',w.load_session)
@@ -123,6 +121,9 @@ class DesktopLayout(QObject):
         self.action(view,'展開分析說明',self.notes_button.setChecked,check=True)
         self.action(view,'深色模式',lambda:self.set_theme(False));self.action(view,'淺色模式',lambda:self.set_theme(True))
         tools=bar.addMenu('工具');self.action(tools,'卡牌資料與辨識結果',w.show_support_report)
+        from .native_duel_ui import open_duel
+        self.action(tools,'H／I／J 雙方對戰（測試中）',lambda:open_duel(w))
+        self.action(tools,'本回合效果條件（對手獎賞／傷害）',w.edit_effect_conditions)
         self.action(tools,'檢查牌組合法性',w.check_deck);self.action(tools,'模擬參數設定',self.settings)
         self.action(tools,'原始資料／除錯視窗',self.debug)
         help_menu=bar.addMenu('說明');self.action(help_menu,'使用說明與支援範圍',self.help)
@@ -226,16 +227,13 @@ class DesktopLayout(QObject):
                     if method.get('available') and method.get('confidence'):
                         low,high=method['confidence'];intervals.append(target['name']+' · '+method.get('title','取得方式')+'：95% 抽樣區間 '+percent(low)+'～'+percent(high))
             self.statistics.advanced.setPlainText('\n'.join(intervals) or '此模式未提供逐節點運算資訊。')
-            self.strategy_table.setRowCount(0);return
-        self.strategy_steps.setPlainText(present.steps(result,names,self.more))
+            self.recommendations.bind(result,names);return
+        if not result.get('strategy_comparison'):self.strategy_steps.setPlainText(present.steps(result,names,self.more))
         reasons=present.notes(result);self.warning.setText('分析含未支援或未確認效果；請展開說明與限制。' if reasons else '模擬估計；不代表比賽勝率。')
-        entries=[i for i in present.ordered(result) if i.get('goal_probability')!=0]
-        entries=entries if self.more else entries[:3];self.strategy_table.setRowCount(len(entries))
-        for row,item in enumerate(entries):
-            values=[item.get('title','策略'),percent(item.get('goal_probability'),self.precision.currentData()),resource_text(item.get('resource_cost',{}))]
-            for col,value in enumerate(values):
-                cell=RateItem(value);cell.setFlags(cell.flags() & ~Qt.ItemFlag.ItemIsEditable);self.strategy_table.setItem(row,col,cell)
-        self.strategy_table.resizeRowsToContents()
+        if result.get('strategy_comparison'):
+            self.recommendations.bind(result,names)
+        else:
+            self.recommendations.bind(result,names);self.strategy_steps.setPlainText(present.steps(result,names,self.more))
 
     def refresh_labels(self):
         w=self.w
@@ -268,9 +266,6 @@ class DesktopLayout(QObject):
         self.w.table.selectRow(row);c=self.w.state.deck.cards[self.w.ids[row]]
         self.deck_detail.setPlainText(c.name+'\n'+(c.effect_text or '沒有提供效果卡文。')+'\n'+('已附官方來源' if c.source else '使用者提供資料；請確認實體卡文與範圍。'))
 
-    def set_more(self,value):
-        self.more=value;self.more_button.setText('收合更多策略' if value else '顯示更多策略')
-        self.render()
     def set_charts(self,value):self.charts=value;self.statistics.chart.setVisible(value);self.render()
     def set_routes(self,value):self.routes=value;self.statistics.show_routes=value;self.render()
     def images(self,value):self.show_images=value;self.w.target_preview.setVisible(value)
